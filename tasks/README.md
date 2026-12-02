@@ -67,7 +67,7 @@ BE-801 dan FE-801 (Tugas Harian) boleh dimajukan setelah modul Proyek.
 
 | ID | Task | Dependensi | Status |
 |---|---|---|---|
-| BE-101 | [Environment, Git, Boost, database](backend/01-foundation.md) | P01-1 | TODO |
+| BE-101 | [Environment, Git, Boost, database](backend/01-foundation.md) | P01-1 | DONE |
 | BE-102 | [Respons, error, dan pencegah kiriman ganda](backend/01-foundation.md) | BE-101 | TODO |
 | BE-201 | [Login dan akun aktif](backend/02-auth-system.md) | BE-102 | TODO |
 | BE-202 | [Permission, pengguna, profil](backend/02-auth-system.md) | BE-201 | TODO |

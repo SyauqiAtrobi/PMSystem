@@ -11,7 +11,7 @@ Label: **[S]** disepakati, **[O]** opsional dan perlu persetujuan terpisah.
 - Stok dicatat per **lot** (satu baris pembelian = satu harga perolehan) dengan **buku mutasi** yang tidak pernah dihapus, hanya dibalik.
 - Pendapatan dan HPP diakui **bersamaan saat pesanan Selesai**. **[S]** Uang masuk/keluar adalah laporan terpisah (basis kas).
 - Setiap angka keuangan punya **satu tabel sumber**. Laporan hanya membaca, tidak menyalin.
-- Stack: Laravel 13, PHP 8.4, MySQL, Blade, Tailwind CSS 4, Axios. Tanpa Redis, WebSocket, worker, atau Node di production.
+- Stack: Laravel 13, PHP 8.4, MySQL, Blade, Tailwind CSS 4. Tanpa Redis, WebSocket, worker, atau Node di production.
 
 **Empat keputusan yang sudah Anda jawab [S]:** rincian pembelian opsional; cadangan 5 pcs per item dan dapat diubah; pengakuan saat Selesai; hosting PHP 8.4+.
 
@@ -24,7 +24,7 @@ Kondisi `C:\xampp\htdocs\PMSystem` saat diperiksa:
 | Skeleton Laravel 13.45 bersih; hanya `User`, 3 migration bawaan, `welcome.blade.php` | Tidak ada data atau fitur lama yang perlu dijaga |
 | `composer.lock` memakai Symfony 8.2 yang butuh **PHP ≥ 8.4.1** | Cocok dengan hosting 8.4+; pastikan patch ≥ 8.4.1 |
 | `.env` memakai SQLite, locale `en` | Ubah ke MySQL, `id`, dan `Asia/Jakarta` |
-| Frontend Tailwind 4 | **Dipertahankan.** Tambah Axios, Font Awesome Free, Chart.js; tetap Vite |
+| Frontend Tailwind 4 | **Dipertahankan.** Tambah Font Awesome Free, Chart.js; tetap Vite. AJAX memakai `fetch` bawaan browser, bukan Axios |
 | XAMPP memakai **MariaDB 10.4**, sedangkan targetnya MySQL | Hindari fitur khusus salah satu; uji ulang di hosting |
 | `phpunit.xml` memakai SQLite in-memory | Pindah ke database uji MySQL/MariaDB agar lock dan constraint teruji |
 | Belum ada Git; `CLAUDE.md` meminta Laravel Boost | `git init` dan instal Boost sebagai langkah pertama Fase 02 |
@@ -400,3 +400,4 @@ Keputusan yang paling mahal bila diubah setelah Fase 03–05: **D-05, D-16, D-18
 | D-27 | 2026-12-02 | **[S]** Login dengan username atau email | Setiap akun wajib memiliki keduanya; username unik dan tidak boleh memuat `@` agar tidak tertukar dengan email |
 | D-28 | 2026-12-02 | **[S]** Semua input nominal otomatis berformat rupiah | Lewat `money-input`; database dan server tetap memakai angka mentah |
 | D-29 | 2026-12-02 | **[S]** Semua input password memiliki tampilkan/sembunyikan | Lewat `password-input` |
+| D-30 | 2026-12-02 | **[S]** AJAX memakai `fetch` bawaan browser, bukan Axios | `ajax-helpers.js` wajib menangani `response.ok`, timeout, pembatalan request, dan error JSON; tidak ada instance Axios di project |

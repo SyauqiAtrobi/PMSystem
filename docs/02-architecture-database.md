@@ -63,7 +63,7 @@ Menu tanpa izin tidak ditampilkan. Di mobile, sidebar menjadi panel geser (drawe
 - **Konkurensi:** `DB::transaction` + `lockForUpdate`, urutan kunci tetap: proyek → pesanan → lot (id naik); retry saat deadlock.
 - **Double submit:** tombol nonaktif + token UUID per form yang diklaim lewat `Cache::add` (cache database) di middleware; kiriman kedua mendapat 409. Token dilepas bila proses gagal.
 - **Uang:** hitung dengan SQL `SUM` atau `bcmath`; klien mengirim angka mentah tanpa format.
-- **Frontend:** `ajax-helpers.js` berisi Axios, toast, modal, konfirmasi, dan satu `DataTable` generik (cari debounce 400 ms, filter otomatis, sort header, 25/50/75/100).
+- **Frontend:** `ajax-helpers.js` berisi pembungkus `fetch`, toast, modal, konfirmasi, dan satu `DataTable` generik (cari debounce 400 ms, filter otomatis, sort header, 25/50/75/100).
 
 ## 13. Struktur Project
 
@@ -83,7 +83,7 @@ routes/web.php   tests/Feature/  tests/Unit/   docs/
 
 View di luar daftar brief yang **ikut disetujui bersama blueprint ini**: `auth/login`, `projects/show`, `orders/show`, `users/index`, `settings/index`, `profile/index`. Tidak ada partial per tab.
 
-Dependensi frontend: `tailwindcss` dan `@tailwindcss/vite` (sudah ada), `axios`, `@fortawesome/fontawesome-free` (ikon, di-host sendiri), `chart.js` (grafik dashboard). Tidak ada paket Composer baru untuk production; Boost hanya dev.
+Dependensi frontend: `tailwindcss` dan `@tailwindcss/vite` (sudah ada), `@fortawesome/fontawesome-free` (ikon, di-host sendiri), `chart.js` (grafik dashboard). Axios tidak dipakai karena seluruh permintaan data berjalan di dalam aplikasi Laravel yang sama; AJAX memakai `fetch` bawaan browser. Tidak ada paket Composer baru untuk production; Boost hanya dev.
 
 ## 14. ERD Awal
 

@@ -18,7 +18,7 @@ Alat kerja harian: padat, tenang, cepat dipindai. Angka dan status harus terbaca
 
 ### FE-101 — Dependensi dan konfigurasi aset
 - **Dependensi:** BE-101
-- **Pekerjaan:** pertahankan Tailwind 4; tambah `axios`, `@fortawesome/fontawesome-free` (ikon, hanya gaya yang dipakai), `chart.js`. Pastikan `@source` di `app.css` mencakup Blade dan JS project. Chart.js dimuat hanya di halaman yang membutuhkannya.
+- **Pekerjaan:** pertahankan Tailwind 4; tambah `@fortawesome/fontawesome-free` (ikon, hanya gaya yang dipakai), `chart.js`. AJAX memakai `fetch` bawaan browser, tanpa Axios (D-30). Pastikan `@source` di `app.css` mencakup Blade dan JS project. Chart.js dimuat hanya di halaman yang membutuhkannya.
 - **File:** `package.json`, `vite.config.js`, `resources/css/app.css`, `resources/js/app.js`
 - **Acceptance criteria:**
   - `npm run build` berhasil dan hasilnya berjalan tanpa Node.
@@ -48,7 +48,7 @@ Alat kerja harian: padat, tenang, cepat dipindai. Angka dan status harus terbaca
 
 ### FE-104 — AJAX helper
 - **Dependensi:** FE-101; kontrak respons BE-102
-- **Pekerjaan:** satu instance Axios dengan CSRF dan `Accept: application/json`; penanganan 401, 403, 404, 409, 419, 422, 500, dan jaringan putus. Helper `submitForm` mengelola tombol loading, token `X-Submission-Token`, error per field, dan pemulihan di `finally`. Helper format Rupiah, tanggal, angka, serta `escapeHtml`.
+- **Pekerjaan:** satu pembungkus `fetch` dengan CSRF dan `Accept: application/json`, memeriksa `response.ok`, timeout dan pembatalan lewat `AbortController`, serta error JSON yang tidak valid (D-30); penanganan 401, 403, 404, 409, 419, 422, 500, dan jaringan putus. Helper `submitForm` mengelola tombol loading, token `X-Submission-Token`, error per field, dan pemulihan di `finally`. Helper format Rupiah, tanggal, angka, serta `escapeHtml`.
 - **File:** `resources/js/ajax-helpers.js`
 - **Acceptance criteria:**
   - AC-GEN-002 sisi UI: pesan 422 muncul di field terkait, isian bertahan, fokus pindah ke field salah pertama.
