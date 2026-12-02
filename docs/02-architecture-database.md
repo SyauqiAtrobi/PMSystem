@@ -77,7 +77,7 @@ database/migrations/  factories/  seeders/
 resources/views/layouts/dashboard.blade.php
 resources/views/components/ modal, confirm, toast, spinner, pagination
 resources/views/<modul>/index.blade.php    satu file per modul
-resources/css/app.css   resources/js/app.js   resources/js/ajax-helpers.js
+resources/css/app.css   resources/js/app.js   resources/js/charts.js   resources/js/ajax-helpers.js
 routes/web.php   tests/Feature/  tests/Unit/   docs/
 ```
 

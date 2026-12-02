@@ -11,6 +11,13 @@
 - D-25: Tailwind CSS 4 dipertahankan, menggantikan Bootstrap 5.
 - Roadmap dipecah menjadi task frontend dan backend di `tasks/`. Status pekerjaan kini hanya di `tasks/README.md`.
 
+## 2026-12-02: FE-101 dependensi dan konfigurasi aset
+
+- Font Awesome Free 7.3.1 (solid + regular, tanpa brands) dan Chart.js 4.6.2 terpasang sebagai dependency; font dan ikon di-host sendiri lewat Vite.
+- `app.css` memindai `resources/views` dan `resources/js` selain view pagination dan hasil kompilasi Blade.
+- Chart.js dimuat dinamis dari `resources/js/charts.js` hanya bila halaman memiliki `[data-chart]`; hasil build memisahkannya menjadi chunk sendiri (174,58 kB, 60,89 kB gzip).
+- Tidak ada Bootstrap maupun CDN di bundel; seluruh request halaman berasal dari origin sendiri.
+
 ## 2026-12-02: BE-101 fondasi project
 
 - Laravel Boost v2.11 terpasang (dev) beserta guidelines `AGENTS.md`/`CLAUDE.md` dan konfigurasi MCP.

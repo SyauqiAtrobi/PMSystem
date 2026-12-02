@@ -31,7 +31,7 @@ BE-801 dan FE-801 (Tugas Harian) boleh dimajukan setelah modul Proyek.
 
 | ID | Task | Dependensi | Status |
 |---|---|---|---|
-| FE-101 | [Dependensi dan konfigurasi aset](frontend/01-foundation.md) | BE-101 | TODO |
+| FE-101 | [Dependensi dan konfigurasi aset](frontend/01-foundation.md) | BE-101 | DONE |
 | FE-102 | [Design token dan kelas dasar](frontend/01-foundation.md) | FE-101 | TODO |
 | FE-103 | [Layout dashboard, sidebar, navigasi](frontend/01-foundation.md) | FE-102 | TODO |
 | FE-104 | [AJAX helper](frontend/01-foundation.md) | FE-101; kontrak respons BE-102 | TODO |
