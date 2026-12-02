@@ -11,6 +11,13 @@
 - D-25: Tailwind CSS 4 dipertahankan, menggantikan Bootstrap 5.
 - Roadmap dipecah menjadi task frontend dan backend di `tasks/`. Status pekerjaan kini hanya di `tasks/README.md`.
 
+## 2026-12-02: FE-102 design token dan kelas dasar
+
+- Token di `@theme`: warna merek (`brand`, sementara `#1D4ED8` sampai D-23), lima warna status beserta latar lembutnya, netral, tipografi 12/14/20px, radius 6–8px, dan gerak 150–200ms yang dimatikan pada `prefers-reduced-motion`.
+- Kelas bersama di `@layer components`: `.btn` (primary, secondary, danger, ghost, sm, keadaan `data-loading` dengan spinner tanpa mengubah lebar), `.input` (error, money, password), `.badge` lima varian, `.card` (header/body/footer/flat), `.table-data` (wrapper gulir, baris genap, angka rata kanan), `.label`, `.form-error`, `.link-action`.
+- Kontras teks terukur 5,15:1 sampai 17,26:1; focus ring 2px memakai warna merek (merah pada input tidak valid) dengan offset 2px, dan target sentuh 44px di bawah 768px.
+- Mengganti token `brand` mengubah tombol, tautan, dan focus ring tanpa menyentuh view; halaman uji sementara sudah dihapus.
+
 ## 2026-12-02: FE-101 dependensi dan konfigurasi aset
 
 - Font Awesome Free 7.3.1 (solid + regular, tanpa brands) dan Chart.js 4.6.2 terpasang sebagai dependency; font dan ikon di-host sendiri lewat Vite.
