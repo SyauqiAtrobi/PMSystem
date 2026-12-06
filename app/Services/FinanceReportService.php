@@ -1,0 +1,561 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\LossType;
+use App\Enums\MovementType;
+use App\Models\Project;
+use App\Models\StockAllocation;
+use App\Models\StockReturn;
+use App\Models\User;
+use Closure;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+
+class FinanceReportService
+{
+    /**
+     * Angka laporan satu proyek beserta rinciannya.
+     *
+     * @return array<string, mixed>
+     */
+    public function projectMetrics(Project $project, ?string $from = null, ?string $to = null): array
+    {
+        return $this->metricsFor([$project->id], $from, $to)[$project->id] + [
+            'details' => [
+                'revenue' => $this->revenueDetails($project->id, $from, $to),
+                'hpp' => $this->hppDetails($project->id, $from, $to),
+                'direct_cost' => $this->directCostDetails($project->id, $from, $to),
+                'losses' => $this->lossDetails($project->id, $from, $to),
+            ],
+        ];
+    }
+
+    /**
+     * Seluruh angka laporan proyek (8.6). Satu sumber, tanpa rumus kedua di controller.
+     * Jumlah query tetap, berapa pun jumlah proyeknya.
+     *
+     * Periode memakai tanggal tiap kejadian (BR-28). Nilai pesanan, estimasi, dan persediaan selalu posisi saat ini.
+     *
+     * @param  array<int, int>  $projectIds
+     * @return array<int, array<string, float|int|null>> id proyek => angka
+     */
+    public function metricsFor(array $projectIds, ?string $from = null, ?string $to = null): array
+    {
+        $sum = fn (Builder $query, string $value, string $column = 'project_id'): array => $query
+            ->whereIn($column, $projectIds)
+            ->groupBy($column)
+            ->selectRaw("{$column} as id, SUM({$value}) as total")
+            ->pluck('total', 'id')
+            ->all();
+
+        $orderItems = $this->activeOrderItems(...);
+        $credits = $this->customerCredits(...);
+        $cash = fn (string $type): array => $sum(
+            DB::table('financial_transactions')->where('type', $type)->whereNull('voided_at')->tap($this->period('transaction_date', $from, $to)),
+            'amount',
+        );
+        $refunds = fn (string $direction): array => $sum(
+            DB::table('refunds')->where('direction', $direction)->where('status', 'terealisasi')->tap($this->period('realized_date', $from, $to)),
+            'amount',
+        );
+
+        $totals = [
+            'order_value' => $sum($orderItems(), 'order_items.qty * order_items.unit_price', 'orders.project_id'),
+            'order_revenue' => $sum(
+                $orderItems()->whereNotNull('orders.completed_at')->tap($this->period('orders.completed_at', $from, $to)),
+                'order_items.qty * order_items.unit_price',
+                'orders.project_id',
+            ),
+            'untracked' => $sum($orderItems()->where('order_items.tracks_stock', false), '1', 'orders.project_id'),
+            'credit' => $sum($credits()->tap($this->period('return_date', $from, $to)), 'credit_amount'),
+            'all_credit' => $sum($credits(), 'credit_amount'),
+            'hpp' => $sum($this->hppMovements($from, $to), '-m.qty * m.unit_cost', 'm.project_id'),
+            'expenses' => $sum(DB::table('expenses')->whereNull('voided_at')->tap($this->period('expense_date', $from, $to)), 'amount'),
+            'expense_items' => $sum(
+                DB::table('expense_items')
+                    ->join('expenses', 'expenses.id', '=', 'expense_items.expense_id')
+                    ->whereNull('expenses.voided_at')
+                    ->tap($this->period('expenses.expense_date', $from, $to)),
+                'expense_items.qty * expense_items.unit_price',
+                'expenses.project_id',
+            ),
+            'losses' => $sum(
+                DB::table('loss_records')->where('status', 'diverifikasi')->whereNull('voided_at')->tap($this->period('incident_date', $from, $to)),
+                'amount',
+            ),
+            'cash_in' => $cash('masuk'),
+            'cash_out' => $cash('keluar'),
+            'refund_in' => $refunds('masuk'),
+            'refund_out' => $refunds('keluar'),
+            'inventory' => $sum(DB::table('stock_lots'), 'qty_on_hand * unit_cost'),
+        ];
+
+        $metrics = [];
+
+        foreach ($projectIds as $projectId) {
+            $value = fn (string $key): float => round((float) ($totals[$key][$projectId] ?? 0), 2);
+            $revenue = round($value('order_revenue') - $value('credit'), 2);
+            $grossProfit = round($revenue - $value('hpp'), 2);
+            $directCost = round($value('expenses') - $value('expense_items'), 2);
+            $actualIn = round($value('cash_in') + $value('refund_in'), 2);
+            $actualOut = round($value('expenses') + $value('cash_out') + $value('refund_out'), 2);
+
+            $metrics[$projectId] = [
+                'order_value' => $value('order_value'),
+                'revenue' => $revenue,
+                'order_revenue' => $value('order_revenue'),
+                'return_credit' => $value('credit'),
+                'hpp' => $value('hpp'),
+                'gross_profit' => $grossProfit,
+                'margin' => $this->margin($grossProfit, $revenue),
+                'direct_cost' => $directCost,
+                'losses' => $value('losses'),
+                'project_result' => round($grossProfit - $directCost - $value('losses'), 2),
+                'actual_in' => $actualIn,
+                'actual_out' => $actualOut,
+                'cash_difference' => round($actualIn - $actualOut, 2),
+                'inventory_value' => $value('inventory'),
+                'estimated_revenue' => round($value('order_value') - $value('all_credit'), 2),
+                'untracked_items' => (int) $value('untracked'),
+            ];
+        }
+
+        return $metrics;
+    }
+
+    /**
+     * Jumlah angka beberapa proyek untuk rekap.
+     *
+     * @param  array<int, int>  $projectIds
+     * @return array<string, float|null>
+     */
+    public function metricsTotal(array $projectIds, ?string $from = null, ?string $to = null): array
+    {
+        $metrics = collect($this->metricsFor($projectIds, $from, $to));
+        $totals = [];
+
+        foreach (['revenue', 'hpp', 'gross_profit', 'direct_cost', 'losses', 'project_result'] as $key) {
+            $totals[$key] = round((float) $metrics->sum($key), 2);
+        }
+
+        return $totals + ['margin' => $this->margin($totals['gross_profit'], $totals['revenue'])];
+    }
+
+    private function activeOrderItems(): Builder
+    {
+        return DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->whereNull('orders.cancelled_at');
+    }
+
+    private function customerCredits(): Builder
+    {
+        return DB::table('returns')->where('type', 'pelanggan')->where('status', '!=', 'dibatalkan');
+    }
+
+    private function margin(float $grossProfit, float $revenue): ?float
+    {
+        return $revenue > 0 ? round($grossProfit / $revenue * 100, 2) : null;
+    }
+
+    /**
+     * Batas periode inklusif. Berlaku untuk kolom DATE maupun TIMESTAMP.
+     *
+     * @return Closure(Builder): void
+     */
+    private function period(string $column, ?string $from, ?string $to): Closure
+    {
+        return function (Builder $query) use ($column, $from, $to): void {
+            $query
+                ->when($from !== null, fn (Builder $query) => $query->where($column, '>=', $from))
+                ->when($to !== null, fn (Builder $query) => $query->where($column, '<', Carbon::parse($to)->addDay()->toDateString()));
+        };
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function revenueDetails(int $projectId, ?string $from, ?string $to): array
+    {
+        $returns = DB::table('returns')
+            ->join('order_items', 'order_items.id', '=', 'returns.order_item_id')
+            ->where('returns.project_id', $projectId)
+            ->where('returns.type', 'pelanggan')
+            ->where('returns.status', '!=', 'dibatalkan')
+            ->where('returns.credit_amount', '>', 0)
+            ->tap($this->period('returns.return_date', $from, $to))
+            ->selectRaw('returns.code as reference, returns.id as return_id, NULL as order_id, returns.return_date as date, order_items.name, -returns.qty as qty, order_items.unit_price, -returns.credit_amount as amount')
+            ->orderBy('returns.id')
+            ->get();
+
+        return DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->where('orders.project_id', $projectId)
+            ->whereNull('orders.cancelled_at')
+            ->whereNotNull('orders.completed_at')
+            ->tap($this->period('orders.completed_at', $from, $to))
+            ->selectRaw('orders.code as reference, NULL as return_id, orders.id as order_id, DATE(orders.completed_at) as date, order_items.name, order_items.qty, order_items.unit_price, order_items.qty * order_items.unit_price as amount')
+            ->orderByDesc('orders.completed_at')
+            ->get()
+            ->concat($returns)
+            ->map(fn ($row) => (array) $row)
+            ->all();
+    }
+
+    /**
+     * Mutasi pembentuk HPP: pemakaian, retur pelanggan yang kembali, dan pembalik keduanya.
+     */
+    private function hppMovements(?string $from, ?string $to): Builder
+    {
+        $types = [MovementType::Issue->value, MovementType::CustomerReturn->value];
+
+        return DB::table('stock_movements as m')
+            ->leftJoin('stock_movements as o', 'o.id', '=', 'm.reversal_of_id')
+            ->tap($this->period('m.occurred_on', $from, $to))
+            ->where(fn (Builder $query) => $query->whereIn('m.type', $types)->orWhereIn('o.type', $types));
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function hppDetails(int $projectId, ?string $from, ?string $to): array
+    {
+        $source = fn (string $alias, string $class): Closure => fn (JoinClause $join) => $join
+            ->whereRaw('COALESCE(m.reference_type, o.reference_type) = ?', [$class])
+            ->whereRaw("{$alias}.id = COALESCE(m.reference_id, o.reference_id)");
+
+        return $this->hppMovements($from, $to)
+            ->where('m.project_id', $projectId)
+            ->leftJoin('stock_lots as l', 'l.id', '=', 'm.stock_lot_id')
+            ->leftJoin('stock_allocations as a', $source('a', StockAllocation::class))
+            ->leftJoin('order_items as i', 'i.id', '=', 'a.order_item_id')
+            ->leftJoin('orders', 'orders.id', '=', 'i.order_id')
+            ->leftJoin('returns as r', $source('r', StockReturn::class))
+            ->selectRaw('m.type, l.name, m.qty, m.unit_cost, -m.qty * m.unit_cost as amount, m.occurred_on as date, orders.id as order_id, r.id as return_id, COALESCE(orders.code, r.code) as reference')
+            ->orderBy('m.occurred_on')
+            ->orderBy('m.id')
+            ->get()
+            ->map(fn ($row) => ['type_label' => MovementType::from($row->type)->label()] + (array) $row)
+            ->all();
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function directCostDetails(int $projectId, ?string $from, ?string $to): array
+    {
+        return DB::table('expenses')
+            ->where('project_id', $projectId)
+            ->whereNull('voided_at')
+            ->tap($this->period('expense_date', $from, $to))
+            ->selectRaw('id, code as reference, description, expense_date, amount, (SELECT COALESCE(SUM(expense_items.qty * expense_items.unit_price), 0) FROM expense_items WHERE expense_items.expense_id = expenses.id) as items_total')
+            ->get()
+            ->map(fn ($row) => [
+                'expense_id' => $row->id,
+                'reference' => $row->reference,
+                'name' => $row->description,
+                'date' => $row->expense_date,
+                'amount' => (float) $row->amount,
+                'items_total' => (float) $row->items_total,
+                'direct' => round((float) $row->amount - (float) $row->items_total, 2),
+            ])
+            ->all();
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function lossDetails(int $projectId, ?string $from, ?string $to): array
+    {
+        return DB::table('loss_records')
+            ->where('project_id', $projectId)
+            ->where('status', 'diverifikasi')
+            ->whereNull('voided_at')
+            ->tap($this->period('incident_date', $from, $to))
+            ->selectRaw('id as loss_id, code as reference, type, description as name, amount, incident_date as date')
+            ->orderBy('incident_date')
+            ->get()
+            ->map(fn ($row) => ['type_label' => LossType::from($row->type)->label()] + (array) $row)
+            ->all();
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters  lihat ledgerQuery()
+     * @return array<string, float>
+     */
+    public function cashSummary(array $filters = []): array
+    {
+        $totals = $this->ledgerQuery($filters)
+            ->selectRaw("CONCAT(source, '-', type) as bucket, SUM(amount) as total")
+            ->groupBy('source', 'type')
+            ->pluck('total', 'bucket');
+
+        $total = fn (string $bucket): float => round((float) ($totals[$bucket] ?? 0), 2);
+        $income = round($total('umum-masuk') + $total('refund-masuk'), 2);
+        $spend = round($total('proyek-keluar') + $total('umum-keluar') + $total('refund-keluar'), 2);
+
+        return [
+            'income' => $income,
+            'expense' => $spend,
+            'net' => round($income - $spend, 2),
+            'project_expenses' => $total('proyek-keluar'),
+            'general_expenses' => $total('umum-keluar'),
+            'refund_in' => $total('refund-masuk'),
+            'refund_out' => $total('refund-keluar'),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters  lihat ledgerQuery()
+     */
+    public function ledger(array $filters = [], int $perPage = 25): LengthAwarePaginator
+    {
+        $sort = (string) ($filters['sort'] ?? '');
+        $column = ltrim($sort, '-');
+
+        return $this->ledgerQuery($filters)
+            ->when(
+                in_array($column, ['code', 'date', 'amount'], true),
+                fn (Builder $query) => $query->orderBy($column, str_starts_with($sort, '-') ? 'desc' : 'asc'),
+            )
+            ->orderByDesc('date')
+            ->orderByDesc('code')
+            ->paginate($perPage);
+    }
+
+    /**
+     * Gabungan tiga sumber kas (BR-29). Daftar dan ringkasan memakai query serta filter yang sama.
+     * Tanpa `visible_to`, semua proyek ikut dihitung.
+     *
+     * @param  array{from?: ?string, to?: ?string, project_id?: int|string|null, category_id?: int|string|null, type?: ?string, source?: ?string, search?: ?string, visible_to?: User}  $filters
+     */
+    private function ledgerQuery(array $filters): Builder
+    {
+        $from = $filters['from'] ?? null;
+        $to = $filters['to'] ?? null;
+        $search = trim((string) ($filters['search'] ?? ''));
+        $visibleTo = $filters['visible_to'] ?? null;
+
+        $expenses = DB::table('expenses')
+            ->leftJoin('projects', 'projects.id', '=', 'expenses.project_id')
+            ->whereNull('expenses.voided_at')
+            ->selectRaw("'proyek' as source, expenses.id, NULL as return_id, expenses.code, expenses.expense_date as date, expenses.amount, expenses.description, expenses.project_id, projects.name as project_name, 'keluar' as type, NULL as category_id, NULL as category_name");
+
+        $transactions = DB::table('financial_transactions')
+            ->leftJoin('projects', 'projects.id', '=', 'financial_transactions.project_id')
+            ->leftJoin('financial_categories', 'financial_categories.id', '=', 'financial_transactions.category_id')
+            ->whereNull('financial_transactions.voided_at')
+            ->selectRaw("'umum' as source, financial_transactions.id, NULL as return_id, financial_transactions.code, financial_transactions.transaction_date as date, financial_transactions.amount, financial_transactions.description, financial_transactions.project_id, projects.name as project_name, financial_transactions.type, financial_transactions.category_id, financial_categories.name as category_name");
+
+        $refunds = DB::table('refunds')
+            ->leftJoin('projects', 'projects.id', '=', 'refunds.project_id')
+            ->where('refunds.status', 'terealisasi')
+            ->selectRaw("'refund' as source, refunds.id, refunds.return_id, refunds.code, refunds.realized_date as date, refunds.amount, COALESCE(refunds.notes, 'Refund') as description, refunds.project_id, projects.name as project_name, refunds.direction as type, NULL as category_id, NULL as category_name");
+
+        return DB::query()->fromSub($expenses->unionAll($transactions)->unionAll($refunds), 'ledger')
+            ->when($from !== null, fn (Builder $query) => $query->where('date', '>=', $from))
+            ->when($to !== null, fn (Builder $query) => $query->where('date', '<=', $to))
+            ->when($filters['project_id'] ?? null, fn (Builder $query, $value) => $query->where('project_id', $value))
+            ->when($filters['category_id'] ?? null, fn (Builder $query, $value) => $query->where('category_id', $value))
+            ->when($filters['type'] ?? null, fn (Builder $query, $value) => $query->where('type', $value))
+            ->when($filters['source'] ?? null, fn (Builder $query, $value) => $query->where('source', $value))
+            ->when($search !== '', fn (Builder $query) => $query->where(fn (Builder $match) => $match
+                ->where('code', 'like', "%{$search}%")
+                ->orWhere('description', 'like', "%{$search}%")))
+            ->when($visibleTo !== null, fn (Builder $query) => $query->where(fn (Builder $visible) => $visible
+                ->whereNull('project_id')
+                ->orWhereIn('project_id', Project::query()->visibleTo($visibleTo)->select('id')->toBase())));
+    }
+
+    /**
+     * Identitas rekonsiliasi BR-30 per baris pembelian beserta jumlahnya:
+     * pembelian = belum datang + persediaan + HPP bersih + kerugian + retur dalam proses + refund terealisasi − penyesuaian tambah.
+     *
+     * Lot pindahan diikutkan ke baris asalnya. Stok manual dan kerugian di luar lot bukan bagian pembelian.
+     *
+     * @return array<string, mixed>
+     */
+    public function reconciliation(?int $projectId = null): array
+    {
+        $items = DB::table('expense_items')
+            ->join('expenses', 'expenses.id', '=', 'expense_items.expense_id')
+            ->whereNull('expenses.voided_at')
+            ->when($projectId !== null, fn (Builder $query) => $query->where('expenses.project_id', $projectId))
+            ->orderBy('expense_items.id')
+            ->get(['expense_items.id', 'expense_items.name', 'expense_items.qty', 'expense_items.unit_price']);
+
+        $itemIds = $items->pluck('id')->all();
+        $lotItems = $this->lotsByExpenseItem($itemIds);
+        $lotIds = array_keys($lotItems);
+
+        $byItem = function (Builder $query, string $value, string $key = 'expense_item_id') use ($itemIds): array {
+            return $query->whereIn($key, $itemIds)->groupBy($key)->selectRaw("{$key} as id, SUM({$value}) as total")->pluck('total', 'id')->all();
+        };
+        $byLot = function (Builder $query, string $value, string $key = 'stock_lot_id') use ($lotIds, $lotItems): array {
+            $totals = [];
+
+            foreach ($query->whereIn($key, $lotIds)->groupBy($key)->selectRaw("{$key} as id, SUM({$value}) as total")->pluck('total', 'id') as $lotId => $total) {
+                $totals[$lotItems[$lotId]] = ($totals[$lotItems[$lotId]] ?? 0) + (float) $total;
+            }
+
+            return $totals;
+        };
+
+        $received = $byItem(DB::table('goods_receipts')->whereNull('voided_at')->whereNull('return_id'), 'qty');
+        $notSent = $byItem(DB::table('returns')->where('is_undelivered', true)->where('status', '!=', 'dibatalkan'), 'qty');
+        $inventory = $byLot(DB::table('stock_lots'), 'qty_on_hand * unit_cost', 'id');
+
+        $costTypes = [MovementType::Issue->value, MovementType::CustomerReturn->value];
+        $hpp = $byLot(
+            DB::table('stock_movements as m')
+                ->leftJoin('stock_movements as o', 'o.id', '=', 'm.reversal_of_id')
+                ->where(fn (Builder $query) => $query->whereIn('m.type', $costTypes)->orWhereIn('o.type', $costTypes)),
+            '-m.qty * m.unit_cost',
+            'm.stock_lot_id',
+        );
+        $adjustmentIn = $byLot(
+            DB::table('stock_movements')->where('type', MovementType::Adjustment->value)->where('qty', '>', 0),
+            'qty * unit_cost',
+        );
+
+        $validLoss = fn () => DB::table('loss_records')->where('loss_records.status', 'diverifikasi')->whereNull('loss_records.voided_at');
+        $lotLosses = $byLot($validLoss()->where('type', '!=', LossType::SelisihRetur->value), 'amount');
+        $returnLosses = $byItem(
+            $validLoss()->join('returns', 'returns.id', '=', 'loss_records.return_id')->where('loss_records.type', LossType::SelisihRetur->value),
+            'loss_records.amount',
+            'returns.expense_item_id',
+        );
+
+        $supplierReturns = fn () => DB::table('returns')->where('returns.type', 'supplier');
+        $refundTotal = fn (Builder $query): array => $byItem(
+            $query->join('refunds', 'refunds.return_id', '=', 'returns.id')->where('refunds.status', 'terealisasi'),
+            'refunds.amount',
+            'returns.expense_item_id',
+        );
+        $openValue = $byItem($supplierReturns()->where('status', 'diproses'), 'qty * unit_cost');
+        $openRefunds = $refundTotal($supplierReturns()->where('returns.status', 'diproses'));
+        $openReplaced = $byItem(
+            $supplierReturns()->where('returns.status', 'diproses')
+                ->join('goods_receipts', 'goods_receipts.return_id', '=', 'returns.id')
+                ->whereNull('goods_receipts.voided_at'),
+            'goods_receipts.qty * returns.unit_cost',
+            'returns.expense_item_id',
+        );
+        $refunds = $refundTotal($supplierReturns());
+
+        $lines = $items->map(function (object $item) use ($received, $notSent, $inventory, $hpp, $adjustmentIn, $lotLosses, $returnLosses, $openValue, $openRefunds, $openReplaced, $refunds): array {
+            $value = fn (array $totals): float => (float) ($totals[$item->id] ?? 0);
+            $line = [
+                'purchase_value' => $item->qty * (float) $item->unit_price,
+                'undelivered' => ($item->qty - $value($received) - $value($notSent)) * (float) $item->unit_price,
+                'inventory' => $value($inventory),
+                'hpp' => $value($hpp),
+                'losses' => $value($lotLosses) + $value($returnLosses),
+                'supplier_returns_open' => $value($openValue) - $value($openRefunds) - $value($openReplaced),
+                'supplier_refunds' => $value($refunds),
+                'adjustment_in' => $value($adjustmentIn),
+            ];
+            $line['difference'] = $line['purchase_value'] + $line['adjustment_in'] - $line['undelivered'] - $line['inventory']
+                - $line['hpp'] - $line['losses'] - $line['supplier_returns_open'] - $line['supplier_refunds'];
+
+            return ['expense_item_id' => $item->id, 'name' => $item->name]
+                + array_map(fn (float $amount): float => round($amount, 2), $line);
+        });
+
+        $total = fn (string $key): float => round((float) $lines->sum($key), 2);
+
+        return [
+            'purchase_value' => $total('purchase_value'),
+            'undelivered' => $total('undelivered'),
+            'inventory' => $total('inventory'),
+            'hpp' => $total('hpp'),
+            'losses' => $total('losses'),
+            'supplier_returns_open' => $total('supplier_returns_open'),
+            'supplier_refunds' => $total('supplier_refunds'),
+            'adjustment_in' => $total('adjustment_in'),
+            'difference' => $total('difference'),
+            'balanced' => $lines->every(fn (array $line): bool => abs($line['difference']) < 0.01),
+            'lines' => $lines->all(),
+        ];
+    }
+
+    /**
+     * Lot hasil pembelian dan seluruh lot pindahannya.
+     *
+     * @param  array<int, int>  $itemIds
+     * @return array<int, int> id lot => id baris pembelian
+     */
+    private function lotsByExpenseItem(array $itemIds): array
+    {
+        $level = DB::table('stock_lots')->whereIn('expense_item_id', $itemIds)->pluck('expense_item_id', 'id')->all();
+        $lots = $level;
+
+        while ($level !== []) {
+            $children = DB::table('stock_lots')->whereIn('source_lot_id', array_keys($level))->pluck('source_lot_id', 'id')->all();
+            $level = array_map(fn (int $sourceId): int => $lots[$sourceId], $children);
+            $lots += $level;
+        }
+
+        return $lots;
+    }
+
+    /**
+     * Deret bulanan untuk dashboard, bulan berjalan di akhir. Jumlah query tetap.
+     *
+     * Kas memakai buku kas yang sama dengan laporan Keuangan; penjualan memakai pendapatan yang sama dengan Profit.
+     *
+     * @return array<int, array{month: string, from: string, to: string, income?: float, expense?: float, sales?: float}>
+     */
+    public function monthlySeries(User $user, bool $withCash, bool $withSales, int $months = 6): array
+    {
+        $start = now()->startOfMonth()->subMonths($months - 1);
+        $from = $start->toDateString();
+        $to = now()->endOfMonth()->toDateString();
+        $month = fn (string $column): string => "DATE_FORMAT({$column}, '%Y-%m')";
+        $projects = Project::query()->visibleTo($user)->select('id')->toBase();
+
+        $cash = $withCash
+            ? $this->ledgerQuery(['from' => $from, 'to' => $to, 'visible_to' => $user])
+                ->selectRaw("CONCAT({$month('date')}, type) as bucket, SUM(amount) as total")
+                ->groupBy('bucket')
+                ->pluck('total', 'bucket')
+            : collect();
+        $revenue = $withSales
+            ? $this->activeOrderItems()
+                ->whereIn('orders.project_id', $projects)
+                ->whereNotNull('orders.completed_at')
+                ->tap($this->period('orders.completed_at', $from, $to))
+                ->selectRaw("{$month('orders.completed_at')} as bucket, SUM(order_items.qty * order_items.unit_price) as total")
+                ->groupBy('bucket')
+                ->pluck('total', 'bucket')
+            : collect();
+        $credit = $withSales
+            ? $this->customerCredits()
+                ->whereIn('project_id', $projects)
+                ->tap($this->period('return_date', $from, $to))
+                ->selectRaw("{$month('return_date')} as bucket, SUM(credit_amount) as total")
+                ->groupBy('bucket')
+                ->pluck('total', 'bucket')
+            : collect();
+
+        return array_map(function (int $index) use ($start, $cash, $revenue, $credit, $withCash, $withSales): array {
+            $date = $start->copy()->addMonths($index);
+            $key = $date->format('Y-m');
+
+            return [
+                'month' => $date->translatedFormat('M Y'),
+                'from' => $date->toDateString(),
+                'to' => $date->copy()->endOfMonth()->toDateString(),
+            ] + ($withSales ? [
+                'sales' => round((float) ($revenue[$key] ?? 0) - (float) ($credit[$key] ?? 0), 2),
+            ] : []) + ($withCash ? [
+                'income' => round((float) ($cash[$key.'masuk'] ?? 0), 2),
+                'expense' => round((float) ($cash[$key.'keluar'] ?? 0), 2),
+            ] : []);
+        }, range(0, $months - 1));
+    }
+}

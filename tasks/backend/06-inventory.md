@@ -4,10 +4,10 @@ Acuan: [Requirements](../../docs/01-requirements.md) aturan 8.1, 8.3, 8.4 · Roa
 
 | Method | URL | Permission |
 |---|---|---|
-| GET | `/inventory`, `/inventory/data`, `/inventory/movements` | `stock.view` |
-| POST | `/inventory/transfer` | `stock.manage` |
+| GET | `/inventory`, `/inventory/data` (`scope`, `sort`), `/inventory/movements` (`search`, `type`, `from`, `to`) | `stock.view` |
+| POST | `/inventory/transfer`, `/projects/{id}/stock/transfer-all` | `stock.manage` |
 | POST | `/inventory/manual`, `/inventory/adjust` | `stock.adjust` |
-| POST, DELETE | `/stock-allocations`, `/stock-allocations/{id}` | `stock.manage` |
+| POST, DELETE | `/stock-allocations` (`return_id` untuk pengganti retur pelanggan), `/stock-allocations/{id}` | `stock.manage` |
 | POST | `/orders/{id}/complete` | `orders.complete` |
 | POST | `/orders/{id}/reopen` | `orders.reopen` |
 | POST | `/orders/{id}/cancel` | `orders.manage` |

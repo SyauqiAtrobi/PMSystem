@@ -7,11 +7,11 @@ Acuan: [Requirements](../../docs/01-requirements.md) aturan 8.1 · [Database](..
 | GET | `/projects`, `/projects/data`, `/projects/{id}` | `projects.view` |
 | POST, PUT, DELETE | `/projects`, `/projects/{id}` | `projects.manage` |
 | PATCH | `/projects/{id}/archive` | `projects.manage` |
-| GET | `/orders`, `/orders/data`, `/orders/{id}` | `orders.view` |
-| POST, PUT | `/orders`, `/orders/{id}` | `orders.manage` |
+| GET | `/orders`, `/orders/data` (`sort`), `/orders/{id}` | `orders.view` |
+| POST, PUT | `/orders`, `/orders/{id}` (`invoice_sent` opsional) | `orders.manage` |
 | PATCH | `/orders/{id}/status`, `/order-items/{id}/check` | `orders.progress` |
 | POST | `/orders/{id}/attachments` | `orders.manage` atau `orders.progress` (bukti kirim) |
-| GET, POST, PUT | `/projects/{id}/complaints`, `/complaints/{id}` | `projects.view` / `complaints.manage` |
+| GET, POST, PUT | `/projects/{id}/complaints`, `/complaints/{id}` | `projects.view` / `complaints.manage` + proyek terlihat |
 
 ### BE-401 — Proyek dan anggota
 - **Dependensi:** BE-301, BE-302

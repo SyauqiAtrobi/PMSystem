@@ -4,13 +4,13 @@ Acuan: [Requirements](../../docs/01-requirements.md) aturan 8.2–8.5 · Roadmap
 
 | Method | URL | Permission |
 |---|---|---|
-| GET, POST, PUT | `/expenses`, `/expenses/data`, `/expenses/{id}` | `expenses.manage` |
+| GET, POST, PUT | `/expenses`, `/expenses/create`, `/expenses/data` (`sort`, `summary`), `/expenses/{id}` | `expenses.manage` |
 | PATCH | `/expenses/{id}/void` | `expenses.manage` |
 | GET | `/order-items/{id}/purchase-suggestion` | `expenses.manage` |
-| GET | `/shipments`, `/shipments/data` | `receipts.record` |
+| GET | `/shipments`, `/shipments/data` (`pending`, `sort`), `/expense-items/{id}/receipts` | `receipts.record` |
 | POST, PATCH | `/goods-receipts`, `/goods-receipts/{id}/void` | `receipts.record` |
-| GET, POST, PATCH | `/returns/data`, `/returns`, `/returns/{id}/close`, `/returns/{id}/cancel` | `returns.manage` |
-| GET, POST, PATCH | `/refunds/data`, `/refunds`, `/refunds/{id}/realize`, `/refunds/{id}/cancel` | `refunds.manage` |
+| GET, POST, PATCH | `/returns/data`, `/returns`, `/returns/{id}`, `/returns/{id}/attachments`, `/returns/{id}/close`, `/returns/{id}/cancel`, `/projects/{id}/returnable-items` | `returns.manage` + proyek terlihat |
+| GET, POST, PATCH | `/refunds/data`, `/refunds`, `/refunds/{id}/realize`, `/refunds/{id}/cancel` | `refunds.manage` + proyek terlihat |
 
 ### BE-501 — Pengeluaran dan rincian opsional
 - **Dependensi:** BE-402

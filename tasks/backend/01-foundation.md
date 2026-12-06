@@ -8,7 +8,7 @@ Acuan: [Arsitektur](../../docs/02-architecture-database.md) bagian 12–13 · Ro
 
 **Daftar:** `GET /<modul>/data` dengan `page`, `per_page` (25/50/75/100), `search`, `sort`, `direction`, dan filter modul. `data` berisi `items` dan `meta` (`current_page`, `last_page`, `per_page`, `total`, `from`, `to`). Kolom `sort` memakai daftar yang diizinkan.
 
-**Tulis data:** header `X-CSRF-TOKEN` dan `X-Submission-Token`. Uang dikirim sebagai string angka (`"1500000"` atau `"1500000.50"`); format rupiah hanya di tampilan dan ditolak server, tanggal `Y-m-d`.
+**Tulis data:** header `X-CSRF-TOKEN` dan `X-Submission-Token` (wajib, UUID; kecuali login dan logout). Uang dikirim sebagai string angka (`"1500000"` atau `"1500000.50"`); format rupiah hanya di tampilan dan ditolak server, tanggal `Y-m-d`.
 
 **Halaman:** `GET /<modul>` selalu HTML; data JSON memakai URL terpisah agar tombol kembali browser tidak menampilkan JSON.
 

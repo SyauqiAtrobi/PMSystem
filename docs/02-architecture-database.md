@@ -61,7 +61,9 @@ Menu tanpa izin tidak ditampilkan. Di mobile, sidebar menjadi panel geser (drawe
   - `FinanceReportService`: satu-satunya tempat rumus bagian 8.6.
   - `AttachmentService`, `DocumentNumberService`.
 - **Konkurensi:** `DB::transaction` + `lockForUpdate`, urutan kunci tetap: proyek → pesanan → lot (id naik); retry saat deadlock.
-- **Double submit:** tombol nonaktif + token UUID per form yang diklaim lewat `Cache::add` (cache database) di middleware; kiriman kedua mendapat 409. Token dilepas bila proses gagal.
+- **Double submit:** tombol nonaktif + header `X-Submission-Token` (UUID) pada semua POST, PUT, PATCH, dan DELETE, diklaim lewat `Cache::add` (cache database, 10 menit) di middleware. Token kosong atau tidak valid ditolak 422; kiriman kedua mendapat 409. Server melepas token bila proses gagal. Klien mempertahankan token sampai server menyatakan berhasil atau form di-reset. **Pengecualian:** `login.attempt` dan `logout`, karena tidak membuat catatan, mengganti sesi, dan boleh dikirim sebagai form HTML biasa; login dibatasi rate limit.
+- **Form Request:** otorisasi ada di `authorize()` agar 403 muncul sebelum 422. Aturan yang bergantung pada baris terkunci (sisa stok, status, batas retur) tetap di Service. `ReasonRequest` dan `AttachmentRequest` dipakai bersama dan menolak rute yang tidak terdaftar.
+- **Nominal:** controller memakai `HidesAmounts` untuk menghapus kolom nominal tanpa `amounts.view`; laporan keuangan dan profit mewajibkan `amounts.view`.
 - **Uang:** hitung dengan SQL `SUM` atau `bcmath`; klien mengirim angka mentah tanpa format.
 - **Frontend:** `ajax-helpers.js` berisi pembungkus `fetch`, toast, modal, konfirmasi, dan satu `DataTable` generik (cari debounce 400 ms, filter otomatis, sort header, 25/50/75/100).
 

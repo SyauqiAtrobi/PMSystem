@@ -4,8 +4,8 @@ Acuan: [Requirements](../../docs/01-requirements.md) aturan 8.7 · Roadmap P07
 
 | Method | URL | Permission |
 |---|---|---|
-| GET | `/daily-tasks`, `/daily-tasks/data`, `/daily-tasks/{id}` | `tasks.update_own` (milik sendiri) / `tasks.manage` |
-| POST, PUT, DELETE | `/daily-tasks`, `/daily-tasks/{id}` | `tasks.manage` |
+| GET | `/daily-tasks`, `/daily-tasks/data`, `/daily-tasks/{id}` | `tasks.update_own` (milik sendiri) / `tasks.manage` (tanpa proyek atau proyek terlihat) |
+| POST, PUT, DELETE | `/daily-tasks`, `/daily-tasks/{id}` | `tasks.manage` + proyek terlihat |
 | PATCH, POST | `/daily-tasks/{id}/progress`, `/daily-tasks/{id}/notes`, `/daily-tasks/{id}/attachments` | `tasks.update_own` |
 | GET | `/`, `/dashboard/data` | login; isi sesuai izin |
 

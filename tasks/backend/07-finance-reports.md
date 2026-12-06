@@ -4,13 +4,13 @@ Acuan: [Requirements](../../docs/01-requirements.md) aturan 8.5 dan 8.6 · Roadm
 
 | Method | URL | Permission |
 |---|---|---|
-| GET, POST, PUT | `/damage-reports`, `/damage-reports/data`, `/damage-reports/{id}` | `damages.report` |
-| GET, POST, PUT | `/projects/{id}/losses`, `/losses/{id}` | `losses.manage` |
-| PATCH | `/losses/{id}/verify`, `/losses/{id}/reject`, `/losses/{id}/void` | `losses.manage` |
-| GET | `/financial-reports`, `/financial-reports/data`, `/financial-reports/summary` | `finance.view` |
-| POST, PUT, PATCH | `/financial-transactions`, `/financial-transactions/{id}`, `/financial-transactions/{id}/void` | `finance.manage` |
+| GET, POST | `/damage-reports`, `/damage-reports/data`, `/damage-reports/{id}`, `/damage-reports/{id}/attachments`, `/projects/{id}/losses` | `damages.report` atau `losses.manage` + proyek terlihat |
+| PUT | `/damage-reports/{id}`, `/losses/{id}` | `losses.manage` + proyek terlihat |
+| PATCH | `/losses/{id}/verify`, `/losses/{id}/reject`, `/losses/{id}/void` | `losses.manage` + proyek terlihat |
+| GET | `/financial-reports`, `/financial-reports/data`, `/financial-reports/summary` | `finance.view` + `amounts.view` |
+| POST, PUT, PATCH | `/financial-transactions`, `/financial-transactions/{id}`, `/financial-transactions/{id}/void` | `finance.manage` + proyek terlihat |
 | GET, POST, PUT | `/financial-categories` | `finance.manage` |
-| GET | `/project-reports`, `/project-reports/data`, `/project-reports/{project}` | `reports.profit` |
+| GET | `/project-reports`, `/project-reports/data`, `/project-reports/{project}` | `reports.profit` + `amounts.view` + proyek terlihat |
 | POST | `/projects/{id}/complete`, `/projects/{id}/cancel` | `projects.manage` |
 | POST | `/projects/{id}/reopen` | `projects.reopen` |
 

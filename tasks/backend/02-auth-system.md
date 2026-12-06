@@ -7,8 +7,9 @@ Acuan: [Requirements](../../docs/01-requirements.md) bagian 5 · [Database](../.
 | GET, POST | `/login` | tamu |
 | POST | `/logout` | login |
 | GET, PUT | `/profile`, `/profile/password` | login |
-| GET, POST, PUT | `/users`, `/users/data`, `/users/{id}` | `users.manage` |
-| PATCH | `/users/{id}/status`, `/users/{id}/password` | `users.manage` |
+| GET | `/users` | `users.manage` atau `roles.manage` (tab mengikuti izin) |
+| GET, POST, PUT | `/users/data`, `/users`, `/users/{id}` | `users.manage`; akun dan peran Super Admin hanya oleh Super Admin |
+| PATCH | `/users/{id}/status`, `/users/{id}/password` | `users.manage`; akun Super Admin hanya oleh Super Admin |
 | PUT | `/roles/{id}/permissions` | `roles.manage` |
 | GET, PUT | `/settings` | `settings.manage` |
 

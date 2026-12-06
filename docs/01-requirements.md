@@ -104,7 +104,7 @@ Field harga dihapus **di server** dari respons JSON bila tidak ada `amounts.view
 
 **M03 Pembelian & Pengeluaran**
 - FR-03.1 Form: nota (drag & drop/file picker, preview), nominal, tanggal, keterangan, proyek.
-- FR-03.2 Bagian lipat "Rincian barang (opsional)": nama, qty, harga satuan, item pesanan terkait. Saran qty = kebutuhan yang belum terpenuhi + cadangan.
+- FR-03.2 Bagian lipat "Rincian barang (opsional)": nama, qty, harga satuan, item pesanan terkait. Saran qty = kebutuhan yang belum terpenuhi + cadangan − barang yang sudah dibeli tetapi belum datang, minimal 0 (D-31). Cadangan yang sudah datang ikut dikurangkan (D-32).
 - FR-03.3 Riwayat, filter proyek/periode, total per proyek, ubah, batalkan, unduh nota.
 
 **M04 Kedatangan, Retur, Refund**
@@ -401,3 +401,5 @@ Keputusan yang paling mahal bila diubah setelah Fase 03–05: **D-05, D-16, D-18
 | D-28 | 2026-12-02 | **[S]** Semua input nominal otomatis berformat rupiah | Lewat `money-input`; database dan server tetap memakai angka mentah |
 | D-29 | 2026-12-02 | **[S]** Semua input password memiliki tampilkan/sembunyikan | Lewat `password-input` |
 | D-30 | 2026-12-02 | **[S]** AJAX memakai `fetch` bawaan browser, bukan Axios | `ajax-helpers.js` wajib menangani `response.ok`, timeout, pembatalan request, dan error JSON; tidak ada instance Axios di project |
+| D-31 | 2026-12-02 | **[S]** Saran qty dikurangi barang yang sudah dibeli tetapi belum datang | Mencegah pembelian ganda; minimal 0 dan tetap dapat diubah |
+| D-32 | 2026-12-03 | **[S]** Cadangan yang sudah datang ikut dikurangkan dari saran qty | Butuh 100, cadangan 5, sudah diterima 105: saran 0 |
