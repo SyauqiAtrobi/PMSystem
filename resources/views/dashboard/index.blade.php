@@ -79,6 +79,57 @@
         </div>
     @endif
 
+    @if ($canSeeBoard ?? false)
+        <section id="dashboard-board" class="card" data-board-url="{{ route('dashboard.board') }}" aria-label="Jadwal dan Kanban Produksi">
+            <div class="card-header flex-wrap gap-2">
+                <span class="font-semibold"><i class="fa-solid fa-table-columns text-brand" aria-hidden="true"></i> Papan Produksi &amp; Jadwal</span>
+                <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Model tampilan dashboard">
+                    <button type="button" class="btn btn-sm btn-primary" role="tab" aria-selected="true" data-board-tab="calendar">
+                        <i class="fa-regular fa-calendar-days" aria-hidden="true"></i> Kalender
+                    </button>
+                    <button type="button" class="btn btn-sm btn-secondary" role="tab" aria-selected="false" data-board-tab="kanban-project">
+                        <i class="fa-solid fa-folder-tree" aria-hidden="true"></i> Kanban per Proyek
+                    </button>
+                    <button type="button" class="btn btn-sm btn-secondary" role="tab" aria-selected="false" data-board-tab="kanban-status">
+                        <i class="fa-solid fa-bars-progress" aria-hidden="true"></i> Kanban per Status
+                    </button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div data-board-panel="calendar" class="space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-1.5">
+                            <button type="button" class="btn btn-secondary btn-sm" data-cal-nav="prev" aria-label="Bulan sebelumnya"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+                            <button type="button" class="btn btn-secondary btn-sm" data-cal-nav="next" aria-label="Bulan berikutnya"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+                            <button type="button" class="btn btn-ghost btn-sm" data-cal-nav="today">Hari ini</button>
+                        </div>
+                        <h3 class="text-base font-bold" data-cal-title>Memuat kalender…</h3>
+                        <div class="flex flex-wrap items-center gap-2 text-label text-muted">
+                            <span class="inline-flex items-center gap-1"><span class="size-2.5 rounded-full bg-[#475569]"></span> Order Baru</span>
+                            <span class="inline-flex items-center gap-1"><span class="size-2.5 rounded-full bg-[#0284c7]"></span> Design</span>
+                            <span class="inline-flex items-center gap-1"><span class="size-2.5 rounded-full bg-[#d97706]"></span> Produksi</span>
+                            <span class="inline-flex items-center gap-1"><span class="size-2.5 rounded-full bg-[#7c3aed]"></span> Siap Kirim</span>
+                            <span class="inline-flex items-center gap-1"><span class="size-2.5 rounded-full bg-[#16a34a]"></span> Selesai</span>
+                        </div>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <div class="min-w-[640px]" data-cal-grid></div>
+                    </div>
+                </div>
+
+                <div data-board-panel="kanban-project" hidden>
+                    <p class="mb-3 text-label text-muted">Diurutkan berdasarkan deadline proyek terdekat, menampilkan deadline dan total qty.</p>
+                    <div class="board-scroll" data-kanban-project></div>
+                </div>
+
+                <div data-board-panel="kanban-status" hidden>
+                    <p class="mb-3 text-label text-muted">Pesanan dikelompokkan berdasarkan tahap status produksi.</p>
+                    <div class="board-scroll" data-kanban-status></div>
+                </div>
+            </div>
+        </section>
+    @endif
+
     @if ($money !== null)
         <div class="grid grid-cols-2 gap-3 {{ isset($series['income'], $series['expense']) ? 'lg:grid-cols-4' : (count($series) === 1 ? 'lg:grid-cols-1' : 'lg:grid-cols-2') }}">
             @php $moneyIcons = ['sales' => 'fa-sack-dollar', 'income' => 'fa-arrow-down-long', 'expense' => 'fa-arrow-up-long']; $moneyTones = ['sales' => 'brand', 'income' => 'teal', 'expense' => 'amber']; @endphp

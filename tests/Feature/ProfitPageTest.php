@@ -29,7 +29,7 @@ class ProfitPageTest extends ScenarioTestCase
         $this->actingAs($this->addMember($this->userWithRole(RoleName::Staff, grant: [Permission::ReportsProfit, Permission::AmountsView])));
 
         $this->getJson(route('project-reports.data'))->assertOk()->assertJsonCount(1, 'data.items')
-            ->assertJsonPath('data.summary.direct_cost', 2000);
+            ->assertJsonPath('data.summary.direct_cost', 3000);
         $this->getJson(route('project-reports.show', $hidden))->assertForbidden();
         $this->getJson(route('project-reports.show', $this->project))->assertOk();
     }
@@ -53,7 +53,7 @@ class ProfitPageTest extends ScenarioTestCase
             $this->assertEquals($rows->sum($key), $data['summary'][$key], $key);
         }
 
-        $this->assertEquals(40, $data['summary']['margin']);
+        $this->assertEquals(36.49, $data['summary']['margin']);
         $this->getJson(route('project-reports.data', ['search' => 'Proyek B']))
             ->assertJsonCount(1, 'data.items')->assertJsonPath('data.summary.revenue', 0)->assertJsonPath('data.summary.margin', null);
         $this->getJson(route('project-reports.data', ['from' => '2020-01-01', 'to' => '2020-01-31']))

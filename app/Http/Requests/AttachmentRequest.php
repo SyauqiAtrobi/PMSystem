@@ -31,7 +31,9 @@ class AttachmentRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'file' => ['required', ...self::fileRules()],
+            'file' => ['required_without:files', 'nullable', ...self::fileRules()],
+            'files' => ['required_without:file', 'nullable', 'array', 'min:1', 'max:20'],
+            'files.*' => self::fileRules(),
             'category' => ['nullable', Rule::enum(AttachmentCategory::class)],
             'label' => [
                 Rule::requiredIf(fn () => $this->input('category') === AttachmentCategory::Lainnya->value && $this->routeIs('orders.attachments.store')),
@@ -59,10 +61,15 @@ class AttachmentRequest extends FormRequest
      */
     public static function fileMessages(): array
     {
+        $limit = Setting::uploadLimitMb();
+
         return [
             'file.mimetypes' => 'Jenis file tidak diizinkan. Gunakan JPG, PNG, WebP, atau PDF.',
-            'file.max' => 'Ukuran file melebihi batas '.Setting::uploadLimitMb().' MB.',
+            'file.max' => 'Ukuran file melebihi batas '.$limit.' MB.',
             'file.uploaded' => 'File gagal diunggah atau melebihi batas server.',
+            'files.*.mimetypes' => 'Jenis file tidak diizinkan. Gunakan JPG, PNG, WebP, atau PDF.',
+            'files.*.max' => 'Ukuran file melebihi batas '.$limit.' MB.',
+            'files.*.uploaded' => 'File gagal diunggah atau melebihi batas server.',
         ];
     }
 

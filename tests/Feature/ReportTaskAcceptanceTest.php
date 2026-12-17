@@ -17,8 +17,8 @@ class ReportTaskAcceptanceTest extends ScenarioTestCase
         $this->simulation();
 
         $this->assertMetrics([
-            'order_value' => 10000000, 'revenue' => 10000000, 'hpp' => 6000000, 'gross_profit' => 4000000,
-            'margin' => 40, 'inventory_value' => 300000, 'direct_cost' => 0, 'project_result' => 4000000,
+            'order_value' => 10000000, 'revenue' => 10000000, 'hpp' => 6000000, 'gross_profit' => 3700000,
+            'margin' => 37, 'inventory_value' => 300000, 'direct_cost' => 6300000, 'project_result' => 3700000,
         ]);
     }
 
@@ -26,7 +26,7 @@ class ReportTaskAcceptanceTest extends ScenarioTestCase
     {
         $this->makeOrder();
 
-        $this->assertMetrics(['revenue' => 0, 'margin' => null, 'estimated_revenue' => 10000000]);
+        $this->assertMetrics(['revenue' => 10000000, 'margin' => 100, 'estimated_revenue' => 10000000]);
     }
 
     public function test_ac_profit_003_untracked_items_are_counted_for_warning(): void
@@ -49,7 +49,7 @@ class ReportTaskAcceptanceTest extends ScenarioTestCase
         $this->makeExpense(1, 1000, amount: 51000);
 
         $metrics = $this->metrics();
-        $this->assertEquals([9000000, 5400000, 50000, 600000], [
+        $this->assertEquals([9000000, 5400000, 6351000, 600000], [
             $metrics['revenue'], $metrics['hpp'], $metrics['direct_cost'], $metrics['losses'],
         ]);
 
@@ -85,7 +85,7 @@ class ReportTaskAcceptanceTest extends ScenarioTestCase
         $id = $this->addIncome(5000000, $this->project)->assertCreated()->json('data.id');
 
         $this->assertEquals(5000000, $this->cash()['income']);
-        $this->assertMetrics(['actual_in' => 5000000, 'revenue' => 0]);
+        $this->assertMetrics(['actual_in' => 5000000, 'revenue' => 10000000]);
 
         $this->send('PATCH', route('financial-transactions.void', $id), ['reason' => 'Transfer batal'])->assertOk();
         $this->assertDatabaseHas('financial_transactions', ['id' => $id, 'void_reason' => 'Transfer batal', 'voided_by' => $this->owner->id]);
@@ -211,9 +211,9 @@ class ReportTaskAcceptanceTest extends ScenarioTestCase
         $this->customerReturn($order, 10, 'rusak')->assertCreated();
 
         $cases = [
-            [[], 9000000, 5400000, 50000, 600000, 500000, 6351000],
-            [['from' => '2026-01-01', 'to' => '2026-01-31'], 0, 0, 50000, 0, 500000, 51000],
-            [['from' => '2026-02-01', 'to' => '2026-02-28'], 10000000, 6000000, 0, 0, 0, 6300000],
+            [[], 9000000, 5400000, 6351000, 600000, 500000, 6351000],
+            [['from' => '2026-01-01', 'to' => '2026-01-31'], 0, 0, 51000, 0, 500000, 51000],
+            [['from' => '2026-02-01', 'to' => '2026-02-28'], 10000000, 6000000, 6300000, 0, 0, 6300000],
             [['from' => '2026-03-01'], -1000000, -600000, 0, 600000, 0, 0],
         ];
 

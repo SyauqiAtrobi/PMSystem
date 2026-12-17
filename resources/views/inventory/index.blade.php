@@ -22,10 +22,13 @@
 
     <x-tabs :tabs="['general' => 'Stok Umum', 'project' => 'Stok Proyek', 'movements' => 'Riwayat']" :current="$current" />
 
+    @php
+        $stockCategories = ['Bahan Baku', 'Packaging', 'Aksesoris', 'Merchandise', 'Printing', 'ATK', 'Lainnya'];
+    @endphp
     @foreach (['general' => 'Asal proyek', 'project' => 'Proyek'] as $tab => $projectColumn)
         <section data-tab-panel="{{ $tab }}" class="mt-4" @if ($current !== $tab) hidden @endif>
-            <x-data-table id="stock-{{ $tab }}" :url="route('inventory.data')" search-placeholder="Cari nama barang"
-                :columns="[['label' => 'Barang', 'key' => 'name'], $projectColumn, ...$quantities, ...$amounts, ...$actions]"
+            <x-data-table id="stock-{{ $tab }}" :url="route('inventory.data')" search-placeholder="Cari nama barang, SKU, kategori"
+                :columns="[['label' => 'Barang', 'key' => 'name'], ['label' => 'SKU', 'key' => 'sku'], ['label' => 'Kategori', 'key' => 'category'], $projectColumn, ...$quantities, ...$amounts, ...$actions]"
                 :empty="$tab === 'general' ? 'Belum ada stok umum.' : 'Belum ada stok proyek.'">
                 <x-slot:filters>
                     @if ($tab === 'project')
@@ -36,6 +39,12 @@
                             @endforeach
                         </select>
                     @endif
+                    <select data-filter="category" class="input filter" aria-label="Filter kategori">
+                        <option value="">Semua kategori</option>
+                        @foreach ($stockCategories as $cat)
+                            <option value="{{ $cat }}">{{ $cat }}</option>
+                        @endforeach
+                    </select>
                     <select data-filter="available" class="input filter" aria-label="Filter ketersediaan">
                         <option value="">Semua stok</option>
                         <option value="1">Hanya tersedia</option>

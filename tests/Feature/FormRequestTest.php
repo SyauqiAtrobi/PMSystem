@@ -26,7 +26,7 @@ class FormRequestTest extends TestCase
      */
     private const WITHOUT_INPUT = [
         'inventory.transfer-all', 'logout', 'projects.destroy', 'projects.archive', 'projects.complete', 'orders.complete',
-        'returns.close', 'refunds.cancel', 'stock-allocations.destroy',
+        'orders.deliveries.destroy', 'returns.close', 'refunds.cancel', 'stock-allocations.destroy',
         'daily-tasks.destroy', 'attachments.destroy',
     ];
 

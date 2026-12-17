@@ -13,7 +13,7 @@ class StockAllocation extends Model
     protected function casts(): array
     {
         return [
-            'qty' => 'integer',
+            'qty' => 'float',
             'status' => AllocationStatus::class,
         ];
     }

@@ -17,6 +17,18 @@ class UserRequest extends FormRequest
             : $this->user()->can('update', $this->route('user'));
     }
 
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('email') && trim((string) $this->input('email')) === '') {
+            $this->merge(['email' => null]);
+        }
+
+        if ($this->has('telegram_username')) {
+            $telegram = trim((string) $this->input('telegram_username'));
+            $this->merge(['telegram_username' => $telegram === '' ? null : ltrim($telegram, '@')]);
+        }
+    }
+
     /**
      * @return array<string, ValidationRule|array<mixed>|string>
      */
@@ -31,8 +43,9 @@ class UserRequest extends FormRequest
                 'regex:/^[a-z0-9._-]+$/',
                 Rule::unique('users', 'username')->ignore($user),
             ],
-            'email' => ['required', 'email', 'max:150', Rule::unique('users', 'email')->ignore($user)],
-            'phone' => ['nullable', 'string', 'max:20'],
+            'email' => ['nullable', 'email', 'max:150', Rule::unique('users', 'email')->ignore($user)],
+            'phone' => ['nullable', 'string', 'max:25'],
+            'telegram_username' => ['nullable', 'string', 'max:100', 'regex:/^[a-zA-Z0-9_]+$/'],
             'role_id' => [
                 'required',
                 Rule::exists('roles', 'id')->when(
@@ -57,6 +70,7 @@ class UserRequest extends FormRequest
         return [
             'username.regex' => 'Username hanya huruf kecil, angka, titik, garis bawah, dan strip, tanpa @.',
             'username.lowercase' => 'Username harus huruf kecil.',
+            'telegram_username.regex' => 'Akun Telegram hanya boleh berisi huruf, angka, dan garis bawah.',
         ];
     }
 }

@@ -241,7 +241,7 @@ class ReturnPageTest extends ScenarioTestCase
         $fresh = $return->fresh();
         $this->assertSame('Cacat jahit', $fresh->reason);
         $this->assertSame('2026-11-02', $fresh->return_date->toDateString());
-        $this->assertSame(2, $fresh->qty);
+        $this->assertEquals(2.0, $fresh->qty);
 
         $this->send('PATCH', route('returns.cancel', $return), ['reason' => 'Salah catat'])->assertOk();
         $this->send('PATCH', route('returns.update', $return), ['return_date' => '2026-11-03', 'reason' => 'x'])->assertStatus(422);

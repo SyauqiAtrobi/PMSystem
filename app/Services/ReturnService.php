@@ -42,15 +42,17 @@ class ReturnService
      */
     public function createSupplierReturn(array $data, User $user): StockReturn
     {
-        return Project::writable(ExpenseItem::query()->findOrFail($data['expense_item_id'])->expense->project_id, function () use ($data, $user) {
-            $item = ExpenseItem::query()->with(['expense.project', 'lot', 'orderItem'])->lockForUpdate()->findOrFail($data['expense_item_id']);
-            $project = $item->expense->project;
+        $sourceItem = ExpenseItem::query()->with(['project', 'expense.project'])->findOrFail($data['expense_item_id']);
+        $projectId = $sourceItem->resolvedProjectId();
+
+        return Project::writable($projectId, function () use ($data, $user, $projectId) {
+            $item = ExpenseItem::query()->with(['project', 'expense.project', 'lot', 'orderItem'])->lockForUpdate()->findOrFail($data['expense_item_id']);
 
             if ($item->expense->isVoided()) {
                 throw ValidationException::withMessages(['expense' => 'Pengeluaran sudah dibatalkan.']);
             }
 
-            $qty = (int) $data['qty'];
+            $qty = round((float) $data['qty'], 3);
             $undelivered = (bool) ($data['is_undelivered'] ?? false);
             $resolution = ReturnResolution::from($data['resolution'] ?? 'refund');
 
@@ -65,7 +67,7 @@ class ReturnService
             }
 
             if ($undelivered) {
-                if ($qty > $item->remainingQty()) {
+                if ($qty > $item->remainingQty() + 0.0001) {
                     throw ValidationException::withMessages([
                         'qty' => "Qty melebihi sisa kedatangan ({$item->remainingQty()}).",
                     ]);
@@ -80,7 +82,7 @@ class ReturnService
                     throw ValidationException::withMessages(['qty' => 'Barang belum diterima sehingga tidak dapat diretur.']);
                 }
 
-                if ($qty > $lot->available()) {
+                if ($qty > $lot->available() + 0.0001) {
                     throw ValidationException::withMessages([
                         'qty' => "Qty melebihi stok tersedia ({$lot->available()}).",
                     ]);
@@ -102,11 +104,11 @@ class ReturnService
                 ]);
             }
 
-            return DB::transaction(function () use ($data, $item, $project, $qty, $undelivered, $resolution, $lot, $unitCost, $credit, $user) {
+            return DB::transaction(function () use ($data, $item, $projectId, $qty, $undelivered, $resolution, $lot, $unitCost, $credit, $user) {
                 $return = StockReturn::query()->create([
                     'code' => $this->numbers->next('RTS'),
                     'type' => ReturnType::Supplier,
-                    'project_id' => $project->id,
+                    'project_id' => $projectId,
                     'expense_item_id' => $item->id,
                     'stock_lot_id' => $lot?->id,
                     'is_undelivered' => $undelivered,
@@ -124,9 +126,9 @@ class ReturnService
                     $this->stock->supplierReturn($return, $user);
                 }
 
-                if ($resolution === ReturnResolution::Refund && $credit > 0) {
+                if ($resolution === ReturnResolution::Refund && $credit > 0 && $projectId !== null) {
                     $this->createRefund([
-                        'project_id' => $project->id,
+                        'project_id' => $projectId,
                         'return_id' => $return->id,
                         'kind' => RefundKind::Retur->value,
                         'amount' => $credit,
@@ -134,7 +136,7 @@ class ReturnService
                     ], $user);
                 }
 
-                $this->logger->log('return.supplier_created', $return, ['qty' => $qty], $project->id);
+                $this->logger->log('return.supplier_created', $return, ['qty' => $qty], $projectId);
 
                 return $return->fresh(['refunds']);
             });

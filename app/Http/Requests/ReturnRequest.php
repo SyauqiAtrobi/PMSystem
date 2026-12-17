@@ -7,6 +7,7 @@ use App\Enums\ReturnCondition;
 use App\Enums\ReturnResolution;
 use App\Enums\ReturnType;
 use App\Http\Requests\Concerns\ValidatesMoney;
+use App\Support\Qty;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -14,6 +15,13 @@ use Illuminate\Validation\Rule;
 class ReturnRequest extends FormRequest
 {
     use ValidatesMoney;
+
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('qty')) {
+            $this->merge(['qty' => Qty::parse($this->input('qty'))]);
+        }
+    }
 
     public function authorize(): bool
     {
@@ -27,7 +35,7 @@ class ReturnRequest extends FormRequest
     {
         $rules = [
             'type' => ['required', Rule::enum(ReturnType::class)],
-            'qty' => ['required', 'integer', 'min:1'],
+            'qty' => ['required', 'numeric', 'gt:0', 'max:99999999'],
             'resolution' => ['required', Rule::enum(ReturnResolution::class)],
             'credit_amount' => ['nullable', ...$this->money()],
             'reason' => ['required', 'string', 'max:1000'],

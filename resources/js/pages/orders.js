@@ -1,6 +1,14 @@
-import { escapeHtml, formatNumber, formatRupiah, setLoading } from '../ajax-helpers.js';
+import { appUrl, escapeHtml, formatNumber, formatRupiah, setLoading } from '../ajax-helpers.js';
 import { confirmAction } from '../app.js';
-import { closeModal, confirmRequest, HttpError, initAttachments, initMoneyInputs, openModal, refreshSection, request, resetForm, submitForm, table, toast } from './common.js';
+import { closeModal, confirmRequest, fillForm, HttpError, initAttachments, initMoneyInputs, openModal, refreshSection, request, resetForm, setMethod, submitForm, table, toast } from './common.js';
+
+function parseDecimal(val) {
+    const raw = String(val ?? '').trim();
+    if (!raw) return 0;
+    const normalized = raw.includes(',') ? raw.replace(/\./g, '').replace(',', '.') : raw;
+    const num = Number(normalized);
+    return Number.isFinite(num) ? num : 0;
+}
 
 /**
  * Dipakai halaman Pesanan dan tab Pesanan pada proyek.
@@ -56,7 +64,43 @@ export function orderTable(id, options = {}) {
 }
 
 export function initOrders() {
-    orderTable('orders-table');
+    const list = orderTable('orders-table');
+    const root = document.getElementById('orders-table');
+
+    root?.addEventListener('click', (event) => {
+        const printBtn = event.target.closest('[data-order-bulk-labels]');
+        if (printBtn) {
+            const ids = list.getSelectedIds();
+            if (ids.length === 0) return;
+            window.open(appUrl(`/orders/print/labels?ids=${ids.join(',')}`), '_blank', 'noopener');
+            return;
+        }
+
+        const bulkBtn = event.target.closest('[data-order-bulk]');
+        if (bulkBtn) {
+            const ids = list.getSelectedIds();
+            if (ids.length === 0) return;
+            const action = bulkBtn.dataset.orderBulk;
+            const map = {
+                advance: ['Lanjut Status', `Majukan status ${ids.length} pesanan terpilih ke tahap berikutnya?`],
+                invoice_sent: ['Tandai Terkirim', `Tandai invoice sudah dikirim untuk ${ids.length} pesanan terpilih?`],
+                physical_invoice_sent: ['Tandai Fisik Terkirim', `Tandai invoice fisik sudah dikirim untuk ${ids.length} pesanan terpilih?`],
+            };
+            const [acceptLabel, message] = map[action];
+            confirmRequest(bulkBtn, {
+                url: '/orders/bulk',
+                method: 'POST',
+                danger: false,
+                message,
+                acceptLabel,
+                body: { ids, action },
+                onDone: () => {
+                    list.clearSelection();
+                    list.load();
+                },
+            });
+        }
+    });
 }
 
 /**
@@ -65,15 +109,46 @@ export function initOrders() {
  * @param {HTMLFormElement} form
  */
 function previewTotals(form) {
-    let total = 0;
+    let itemsSum = 0;
 
     form.querySelectorAll('[data-item-row]').forEach((row) => {
-        const subtotal = Number(row.querySelector('[data-item-qty]').value) * Number(row.querySelector('[data-money-value]').value);
+        const subtotal = parseDecimal(row.querySelector('[data-item-qty]').value) * Number(row.querySelector('[data-money-value]').value || 0);
         row.querySelector('[data-item-subtotal]').textContent = formatRupiah(subtotal);
-        total += subtotal;
+        itemsSum += subtotal;
     });
 
-    form.querySelector('[data-order-total]').textContent = formatRupiah(total);
+    const packagePrice = Number(form.querySelector('[name="package_price"]')?.value || 0);
+    const packageQty = parseDecimal(form.querySelector('[name="package_qty"]')?.value) || 1;
+    const goodsTotal = packagePrice > 0 ? packagePrice * packageQty : itemsSum;
+    const shipping = Number(form.querySelector('[name="shipping_cost"]')?.value || 0);
+    const subtotal = goodsTotal + shipping;
+    const taxPercent = parseDecimal(form.querySelector('[name="tax_percent"]')?.value);
+    const taxAmount = Math.round(subtotal * (taxPercent / 100) * 100) / 100;
+    const grandTotal = subtotal + taxAmount;
+
+    form.querySelector('[data-order-goods]')?.replaceChildren(formatRupiah(goodsTotal));
+    form.querySelector('[data-order-shipping]')?.replaceChildren(formatRupiah(shipping));
+    form.querySelector('[data-order-subtotal]')?.replaceChildren(formatRupiah(subtotal));
+    form.querySelector('[data-order-tax]')?.replaceChildren(formatRupiah(taxAmount));
+    form.querySelector('[data-order-grand]')?.replaceChildren(formatRupiah(grandTotal));
+    form.querySelector('[data-order-total]').textContent = formatRupiah(grandTotal);
+}
+
+function syncPaymentTerms(form) {
+    const preset = form.querySelector('[data-payment-preset]');
+    const customWrap = form.querySelector('[data-payment-custom-wrap]');
+    const custom = form.querySelector('[data-payment-custom]');
+    const hidden = form.querySelector('[data-payment-value]');
+
+    if (!preset || !hidden) {
+        return;
+    }
+
+    const isOther = preset.value === '__other__';
+    if (customWrap) {
+        customWrap.hidden = !isOther;
+    }
+    hidden.value = isOther ? (custom?.value?.trim() ?? '') : preset.value;
 }
 
 function initOrderForm() {
@@ -81,8 +156,64 @@ function initOrderForm() {
 
     if (form) {
         initMoneyInputs(form);
+        syncPaymentTerms(form);
         previewTotals(form);
     }
+}
+
+function initDeliveries(orderUrl, refresh) {
+    const form = document.getElementById('delivery-form');
+
+    if (!form) {
+        return;
+    }
+
+    document.addEventListener('click', (event) => {
+        const addBtn = event.target.closest('[data-delivery-add]');
+        if (addBtn) {
+            resetForm(form);
+            setMethod(form, 'POST');
+            form.action = appUrl(`${orderUrl}/deliveries`);
+            document.getElementById('delivery-modal-title').textContent = 'Tambah detail pengiriman';
+            openModal('delivery-modal', addBtn);
+            return;
+        }
+
+        const editBtn = event.target.closest('[data-delivery-edit]');
+        if (editBtn) {
+            const data = JSON.parse(editBtn.dataset.delivery);
+            resetForm(form);
+            setMethod(form, 'PUT');
+            form.action = appUrl(`${orderUrl}/deliveries/${data.id}`);
+            document.getElementById('delivery-modal-title').textContent = 'Ubah detail pengiriman';
+            fillForm(form, data);
+            openModal('delivery-modal', editBtn);
+            return;
+        }
+
+        const delBtn = event.target.closest('[data-delivery-delete]');
+        if (delBtn) {
+            confirmRequest(delBtn, {
+                url: `${orderUrl}/deliveries/${delBtn.dataset.deliveryDelete}`,
+                method: 'DELETE',
+                message: 'Hapus detail pengiriman ini beserta bukti kirimnya?',
+                acceptLabel: 'Hapus',
+                onDone: refresh,
+            });
+        }
+    });
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        await submitForm(form, {
+            method: 'POST',
+            onSuccess: () => {
+                form.dataset.dirty = 'false';
+                closeModal('delivery-modal');
+                refresh();
+            },
+        });
+    });
 }
 
 /**
@@ -221,6 +352,7 @@ export function initOrderShow() {
     const openAllocation = initAllocation(refresh);
 
     initUpload(refresh);
+    initDeliveries(orderUrl, refresh);
 
     initOrderForm();
     initAttachments(refresh);
@@ -239,7 +371,20 @@ export function initOrderShow() {
         const form = event.target.closest('#order-form');
 
         if (form) {
+            syncPaymentTerms(form);
             previewTotals(form);
+        }
+    });
+
+    document.addEventListener('change', (event) => {
+        if (event.target.matches('[data-payment-preset]')) {
+            const form = event.target.closest('#order-form');
+            if (form) {
+                syncPaymentTerms(form);
+                if (event.target.value === '__other__') {
+                    form.querySelector('[data-payment-custom]')?.focus();
+                }
+            }
         }
     });
 
@@ -371,6 +516,12 @@ export function initOrderShow() {
                     if (payload.data?.id) {
                         window.location.href = payload.data.url;
                     } else {
+                        if (payload.data?.code) {
+                            document.querySelectorAll('.page-title').forEach((el) => {
+                                el.textContent = payload.data.code;
+                            });
+                            document.title = document.title.replace(/^[^·]+/, `${payload.data.code} `);
+                        }
                         refresh();
                     }
                 },

@@ -5,9 +5,10 @@
     'searchable' => true,
     'searchPlaceholder' => 'Cari…',
     'empty' => 'Belum ada data.',
+    'selectable' => false,
 ])
 
-<section id="{{ $id }}" class="space-y-3" data-datatable data-url="{{ $url }}" data-empty="{{ $empty }}">
+<section id="{{ $id }}" class="space-y-3" data-datatable data-url="{{ $url }}" data-empty="{{ $empty }}" @if ($selectable) data-selectable="true" @endif>
     <div class="dt-toolbar flex flex-wrap items-end justify-between gap-2">
         <div class="flex flex-1 flex-nowrap items-end gap-2 md:flex-wrap">
             @if ($searchable)
@@ -50,10 +51,25 @@
         @endisset
     </div>
 
+    @if ($selectable && isset($bulk))
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-card border border-brand/30 bg-brand-soft/60 px-3 py-2" data-bulk-bar hidden>
+            <span class="text-label font-semibold text-brand"><span data-bulk-count>0</span> dipilih</span>
+            <div class="flex flex-wrap items-center gap-1.5">
+                {{ $bulk }}
+                <button type="button" class="btn btn-ghost btn-sm" data-bulk-clear>Batal pilih</button>
+            </div>
+        </div>
+    @endif
+
     <div class="table-data-wrap">
         <table class="table-data table-cards">
             <thead>
                 <tr>
+                    @if ($selectable)
+                        <th scope="col" class="w-10 !pr-0">
+                            <input type="checkbox" class="size-4 cursor-pointer" data-select-all aria-label="Pilih semua baris">
+                        </th>
+                    @endif
                     @foreach ($columns as $column)
                         @php
                             $label = is_array($column) ? $column['label'] : $column;
@@ -69,7 +85,7 @@
             </thead>
             <tbody data-datatable-body>
                 <tr class="table-data-empty">
-                    <td colspan="{{ count($columns) }}">Memuat data…</td>
+                    <td colspan="{{ count($columns) + ($selectable ? 1 : 0) }}">Memuat data…</td>
                 </tr>
             </tbody>
         </table>

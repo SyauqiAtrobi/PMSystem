@@ -18,8 +18,8 @@
                 <x-stat-card label="Aktif" value="—" icon="fa-user-check" tone="teal" data-user-active />
                 <x-stat-card class="col-span-2 sm:col-span-1" label="Nonaktif" value="—" icon="fa-user-slash" tone="amber" data-user-inactive />
             </div>
-            <x-data-table id="users-table" :url="route('users.data')" search-placeholder="Cari nama, username, email"
-                :columns="[['label' => 'Nama', 'key' => 'name'], ['label' => 'Username', 'key' => 'username'], ['label' => 'Email', 'key' => 'email'], 'Peran', 'Status', 'Aksi']"
+            <x-data-table id="users-table" :url="route('users.data')" search-placeholder="Cari nama, username, WA, telegram"
+                :columns="[['label' => 'Nama', 'key' => 'name'], ['label' => 'Username', 'key' => 'username'], 'Kontak (WA & Telegram)', 'Peran', 'Status', 'Aksi']"
                 empty="Tidak ada pengguna.">
                 <x-slot:filters>
                     <select data-filter="role_id" class="input filter" aria-label="Peran">
@@ -93,8 +93,13 @@
                     <input id="user-username" name="username" class="input" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="user-username-help">
                     <p id="user-username-help" class="text-label text-muted">Huruf kecil, angka, titik, garis bawah, atau strip. Tanpa spasi dan @.</p>
                 </div>
-                <x-form-field id="user-email" name="email" label="Email" type="email" :required="true" />
-                <x-phone-input id="user-phone" name="phone" label="Telepon" />
+                <x-phone-input id="user-phone" name="phone" label="Nomor WhatsApp" help="Digunakan untuk notifikasi & integrasi WhatsApp." />
+                <div class="space-y-1">
+                    <label for="user-telegram" class="label">Akun Telegram</label>
+                    <input id="user-telegram" name="telegram_username" class="input" placeholder="contoh: @username_tele" autocomplete="off" autocapitalize="none" spellcheck="false">
+                    <p class="text-label text-muted">Username Telegram untuk integrasi notifikasi ke depannya.</p>
+                </div>
+                <x-form-field id="user-email" name="email" label="Email (opsional)" type="email" />
                 <x-form-field id="user-role" name="role_id" label="Peran" type="select" :required="true"
                     :options="['' => 'Pilih peran'] + $assignableRoles->pluck('label', 'id')->all()" />
                 <div data-password-field>

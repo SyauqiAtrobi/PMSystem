@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\Permission;
 use App\Enums\ProjectStatus;
 use App\Http\Controllers\Concerns\PaginatesLists;
+use App\Http\Requests\ProjectBulkRequest;
 use App\Http\Requests\ProjectRequest;
 use App\Http\Requests\ReasonRequest;
 use App\Models\ActivityLog;
@@ -51,7 +52,10 @@ class ProjectController extends Controller
 
         $query = Project::query()
             ->visibleTo($request->user())
-            ->with(['pic:id,name'])
+            ->with([
+                'pic:id,name',
+                'orders' => fn ($q) => $q->whereNull('cancelled_at')->select('id', 'project_id', 'status'),
+            ])
             ->withCount(['orders as orders_count' => fn ($builder) => $builder->whereNull('cancelled_at')])
             ->addSelect([
                 'items_total' => OrderItem::query()
@@ -91,6 +95,25 @@ class ProjectController extends Controller
         return $this->listResponse($paginator, function (Project $project) use ($user) {
             $total = (int) ($project->items_total ?? 0);
             $checked = (int) ($project->items_checked ?? 0);
+            $stageScore = [
+                'order_baru' => 10,
+                'design_approve' => 35,
+                'siap_produksi' => 60,
+                'siap_kirim' => 85,
+                'selesai' => 100,
+                'retur' => 90,
+            ];
+            $orderProgress = $project->orders->isNotEmpty()
+                ? (int) round($project->orders->avg(fn ($o) => $stageScore[$o->status->value] ?? 0))
+                : 0;
+            $checkProgress = $total > 0 ? (int) round($checked / $total * 100) : 0;
+            $progress = $project->status === ProjectStatus::Selesai ? 100 : max($checkProgress, $orderProgress);
+
+            $orderSummary = $project->orders
+                ->groupBy(fn ($o) => $o->status->label())
+                ->map(fn ($group, $label) => "{$group->count()} {$label}")
+                ->values()
+                ->all();
 
             return [
                 'id' => $project->id,
@@ -102,7 +125,8 @@ class ProjectController extends Controller
                 'status' => $project->status->value,
                 'status_label' => $project->status->label(),
                 'status_badge' => $project->status->badge(),
-                'progress' => $total > 0 ? (int) round($checked / $total * 100) : 0,
+                'order_summary' => $orderSummary,
+                'progress' => $progress,
                 'orders_count' => (int) $project->orders_count,
                 'overdue' => $project->target_date !== null
                     && $project->target_date->isPast()
@@ -329,5 +353,42 @@ class ProjectController extends Controller
         $this->projects->reopen($project, $data['reason'], $request->user());
 
         return ApiResponse::success('Proyek dibuka kembali.');
+    }
+
+    public function bulk(ProjectBulkRequest $request): JsonResponse
+    {
+        $data = $request->validated();
+
+        $projects = Project::query()->visibleTo($request->user())->whereIn('id', $data['ids'])->get();
+        $processed = 0;
+
+        foreach ($projects as $project) {
+            if ($data['action'] === 'archive' && $request->user()->can('archive', $project)) {
+                $project->update(['archived_at' => now()]);
+                $processed++;
+            } elseif ($data['action'] === 'unarchive' && $request->user()->can('archive', $project)) {
+                $project->update(['archived_at' => null]);
+                $processed++;
+            } elseif ($data['action'] === 'berjalan' && $request->user()->can('update', $project) && ! $project->isLocked()) {
+                $project->update(['status' => ProjectStatus::Berjalan]);
+                $processed++;
+            } elseif ($data['action'] === 'delete' && $request->user()->can('delete', $project)) {
+                $hasChildren = $project->orders()->exists()
+                    || $project->expenses()->exists()
+                    || $project->returns()->exists()
+                    || $project->complaints()->exists()
+                    || $project->losses()->exists();
+
+                if (! $hasChildren) {
+                    DB::transaction(function () use ($project) {
+                        $project->members()->detach();
+                        $project->delete();
+                    });
+                    $processed++;
+                }
+            }
+        }
+
+        return ApiResponse::success("{$processed} proyek diproses.", ['processed' => $processed]);
     }
 }

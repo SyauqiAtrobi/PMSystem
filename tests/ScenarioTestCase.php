@@ -244,9 +244,9 @@ abstract class ScenarioTestCase extends TestCase
         $this->assertEquals($expected, array_intersect_key($this->metrics($project), $expected));
     }
 
-    protected function assertLot(StockLot $lot, int $onHand, int $reserved): void
+    protected function assertLot(StockLot $lot, float|int $onHand, float|int $reserved): void
     {
         $lot = $lot->fresh();
-        $this->assertSame([$onHand, $reserved], [$lot->qty_on_hand, $lot->qty_reserved]);
+        $this->assertEquals([(float) $onHand, (float) $reserved], [(float) $lot->qty_on_hand, (float) $lot->qty_reserved]);
     }
 }

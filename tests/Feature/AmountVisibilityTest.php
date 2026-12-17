@@ -139,6 +139,9 @@ class AmountVisibilityTest extends TestCase
         $this->assertArrayNotHasKey('total', $this->getJson(route('orders.data'))->json('data.items.0'));
 
         $this->actingAs($this->userWithRole(RoleName::Admin));
+        $this->assertArrayNotHasKey('total', $this->getJson(route('orders.data'))->json('data.items.0'));
+
+        $this->actingAs($this->userWithRole(RoleName::Finance));
         $this->assertEquals(7712300, $this->getJson(route('orders.data'))->json('data.items.0.total'));
     }
 

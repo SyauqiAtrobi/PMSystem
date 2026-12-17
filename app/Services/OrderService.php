@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\AllocationStatus;
 use App\Enums\OrderStatus;
+use App\Enums\ProjectStatus;
 use App\Enums\ReturnStatus;
 use App\Enums\ReturnType;
 use App\Models\Order;
@@ -11,6 +12,7 @@ use App\Models\OrderItem;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\PhoneNumber;
+use App\Support\Qty;
 use Illuminate\Validation\ValidationException;
 
 class OrderService
@@ -38,11 +40,26 @@ class OrderService
                 'notes' => $data['notes'] ?? null,
                 'is_self_pickup' => (bool) ($data['is_self_pickup'] ?? false),
                 'invoice_sent_at' => ($data['invoice_sent'] ?? false) ? now() : null,
+                'physical_invoice_required' => (bool) ($data['physical_invoice_required'] ?? false),
+                'physical_invoice_sent' => (bool) ($data['physical_invoice_sent'] ?? false),
+                'courier_option' => isset($data['courier_option']) && trim((string) $data['courier_option']) !== '' ? trim((string) $data['courier_option']) : null,
+                'issue_bupot' => (bool) ($data['issue_bupot'] ?? false),
+                'package_price' => isset($data['package_price']) && $data['package_price'] !== '' ? (float) $data['package_price'] : null,
+                'package_qty' => isset($data['package_qty']) && $data['package_qty'] !== '' ? Qty::round($data['package_qty']) : null,
+                'shipping_cost' => (float) ($data['shipping_cost'] ?? 0),
+                'tax_percent' => (float) ($data['tax_percent'] ?? 0),
+                'tax_amount' => 0,
+                'payment_terms' => isset($data['payment_terms']) && trim((string) $data['payment_terms']) !== '' ? trim((string) $data['payment_terms']) : null,
                 'status' => OrderStatus::OrderBaru,
                 'created_by' => $user->id,
             ]);
 
             $this->saveItems($order, $data['items'] ?? [], $user);
+            $order->refresh();
+            $order->tax_amount = $order->computedTaxAmount();
+            $order->save();
+
+            $this->markProjectRunningIfNotStarted($project->fresh());
             $this->logger->log('order.created', $order, ['code' => $order->code], $project->id);
 
             return $order->fresh(['items']);
@@ -72,21 +89,61 @@ class OrderService
                 'shipping_address' => $data['shipping_address'] ?? $order->shipping_address,
                 'notes' => array_key_exists('notes', $data) ? $data['notes'] : $order->notes,
                 'is_self_pickup' => (bool) ($data['is_self_pickup'] ?? $order->is_self_pickup),
+                'physical_invoice_required' => array_key_exists('physical_invoice_required', $data)
+                    ? (bool) $data['physical_invoice_required']
+                    : $order->physical_invoice_required,
+                'physical_invoice_sent' => array_key_exists('physical_invoice_sent', $data)
+                    ? (bool) $data['physical_invoice_sent']
+                    : $order->physical_invoice_sent,
+                'courier_option' => array_key_exists('courier_option', $data)
+                    ? (trim((string) $data['courier_option']) !== '' ? trim((string) $data['courier_option']) : null)
+                    : $order->courier_option,
+                'issue_bupot' => array_key_exists('issue_bupot', $data)
+                    ? (bool) $data['issue_bupot']
+                    : $order->issue_bupot,
+                'package_price' => array_key_exists('package_price', $data)
+                    ? ($data['package_price'] !== null && $data['package_price'] !== '' ? (float) $data['package_price'] : null)
+                    : $order->package_price,
+                'package_qty' => array_key_exists('package_qty', $data)
+                    ? ($data['package_qty'] !== null && $data['package_qty'] !== '' ? Qty::round($data['package_qty']) : null)
+                    : $order->package_qty,
+                'shipping_cost' => array_key_exists('shipping_cost', $data)
+                    ? (float) ($data['shipping_cost'] ?? 0)
+                    : $order->shipping_cost,
+                'tax_percent' => array_key_exists('tax_percent', $data)
+                    ? (float) ($data['tax_percent'] ?? 0)
+                    : $order->tax_percent,
+                'payment_terms' => array_key_exists('payment_terms', $data)
+                    ? (trim((string) $data['payment_terms']) !== '' ? trim((string) $data['payment_terms']) : null)
+                    : $order->payment_terms,
             ]);
 
             if (isset($data['invoice_sent'])) {
                 $order->invoice_sent_at = $data['invoice_sent'] ? ($order->invoice_sent_at ?? now()) : null;
             }
 
-            if (isset($data['invoice_code']) && $data['invoice_code'] !== $order->invoice_code) {
-                $exists = Order::query()->where('invoice_code', $data['invoice_code'])
+            if (isset($data['code']) && trim((string) $data['code']) !== '' && trim((string) $data['code']) !== $order->code) {
+                $newCode = trim((string) $data['code']);
+                $exists = Order::query()->where('code', $newCode)
+                    ->whereKeyNot($order->id)->exists();
+
+                if ($exists) {
+                    throw ValidationException::withMessages(['code' => 'Kode pesanan sudah dipakai.']);
+                }
+
+                $order->code = $newCode;
+            }
+
+            if (isset($data['invoice_code']) && trim((string) $data['invoice_code']) !== '' && trim((string) $data['invoice_code']) !== $order->invoice_code) {
+                $newInvoiceCode = trim((string) $data['invoice_code']);
+                $exists = Order::query()->where('invoice_code', $newInvoiceCode)
                     ->whereKeyNot($order->id)->exists();
 
                 if ($exists) {
                     throw ValidationException::withMessages(['invoice_code' => 'Kode invoice sudah dipakai.']);
                 }
 
-                $order->invoice_code = $data['invoice_code'];
+                $order->invoice_code = $newInvoiceCode;
             }
 
             $order->save();
@@ -94,6 +151,10 @@ class OrderService
             if (array_key_exists('items', $data)) {
                 $this->saveItems($order, $data['items'], $user);
             }
+
+            $order->refresh();
+            $order->tax_amount = $order->computedTaxAmount();
+            $order->save();
 
             $this->logger->log('order.updated', $order, [], $order->project_id);
 
@@ -122,8 +183,8 @@ class OrderService
             $attributes = [
                 'name' => $payload['name'],
                 'unit' => $payload['unit'] ?? 'pcs',
-                'qty' => (int) $payload['qty'],
-                'unit_price' => $payload['unit_price'],
+                'qty' => Qty::round($payload['qty']),
+                'unit_price' => isset($payload['unit_price']) && $payload['unit_price'] !== '' ? (float) $payload['unit_price'] : 0,
                 'tracks_stock' => (bool) ($payload['tracks_stock'] ?? true),
                 'notes' => $payload['notes'] ?? null,
                 'source' => $payload['source'] ?? 'manual',
@@ -243,10 +304,19 @@ class OrderService
             }
 
             $order->save();
+            $this->markProjectRunningIfNotStarted($order->project);
             $this->logger->log('order.status', $order, ['status' => $target->value, 'reason' => $reason], $order->project_id);
 
             return $order;
         });
+    }
+
+    private function markProjectRunningIfNotStarted(?Project $project): void
+    {
+        if ($project !== null && $project->status === ProjectStatus::BelumDimulai) {
+            $project->status = ProjectStatus::Berjalan;
+            $project->save();
+        }
     }
 
     /**

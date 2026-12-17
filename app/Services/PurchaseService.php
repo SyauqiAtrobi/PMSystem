@@ -3,12 +3,14 @@
 namespace App\Services;
 
 use App\Enums\AttachmentCategory;
+use App\Enums\ExpenseCategory;
 use App\Models\Expense;
 use App\Models\ExpenseItem;
 use App\Models\OrderItem;
 use App\Models\Project;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\Qty;
 use Illuminate\Validation\ValidationException;
 
 class PurchaseService
@@ -22,17 +24,29 @@ class PurchaseService
     /**
      * @param  array<string, mixed>  $data
      */
-    public function create(Project $project, array $data, User $user): Expense
+    public function create(?Project $project, array $data, User $user): Expense
     {
-        $items = $this->normaliseItems($project, $data['items'] ?? []);
-        $this->assertItemsWithinAmount($items, (float) $data['amount']);
+        $category = ExpenseCategory::tryFrom((string) ($data['category'] ?? ExpenseCategory::Proyek->value)) ?? ExpenseCategory::Proyek;
+        $items = $this->normaliseItems($project, $category, $data['items'] ?? []);
+        $shippingCost = round((float) ($data['shipping_cost'] ?? 0), 2);
+        $discountAmount = round((float) ($data['discount_amount'] ?? 0), 2);
+        $amount = $this->resolveAmount($items, $data['amount'] ?? null, $shippingCost, $discountAmount);
+        $this->assertItemsWithinAmount($items, $amount, $discountAmount);
 
-        return Project::writable($project->id, function () use ($project, $data, $user, $items) {
+        $dpPercent = isset($data['dp_percentage']) && $data['dp_percentage'] !== '' ? round((float) $data['dp_percentage'], 2) : null;
+        $dpAmount = $dpPercent !== null && $dpPercent > 0 ? round($amount * $dpPercent / 100, 2) : null;
+
+        return Project::writable($project?->id, function () use ($project, $category, $data, $user, $items, $amount, $shippingCost, $discountAmount, $dpPercent, $dpAmount) {
             $expense = Expense::query()->create([
                 'code' => $this->numbers->next('EXP'),
-                'project_id' => $project->id,
+                'project_id' => $project?->id,
+                'category' => $category,
                 'expense_date' => $data['expense_date'],
-                'amount' => $data['amount'],
+                'amount' => $amount,
+                'shipping_cost' => $shippingCost,
+                'discount_amount' => $discountAmount,
+                'dp_percentage' => $dpPercent,
+                'dp_amount' => $dpAmount,
                 'description' => $data['description'],
                 'created_by' => $user->id,
             ]);
@@ -45,7 +59,7 @@ class PurchaseService
                 $this->attachments->store($expense, $data['file'], AttachmentCategory::Nota, $user);
             }
 
-            $this->logger->log('expense.created', $expense, ['amount' => (float) $expense->amount], $project->id);
+            $this->logger->log('expense.created', $expense, ['amount' => (float) $expense->amount], $project?->id);
 
             return $expense->fresh(['items']);
         });
@@ -56,11 +70,26 @@ class PurchaseService
      */
     public function update(Expense $expense, array $data, User $user): Expense
     {
-        $items = $this->normaliseItems($expense->project, $data['items'] ?? []);
-        $amount = (float) ($data['amount'] ?? $expense->amount);
-        $this->assertItemsWithinAmount($items, $amount);
+        $category = isset($data['category'])
+            ? (ExpenseCategory::tryFrom((string) $data['category']) ?? $expense->category ?? ExpenseCategory::Proyek)
+            : ($expense->category ?? ExpenseCategory::Proyek);
+        $project = array_key_exists('project_id', $data)
+            ? ($data['project_id'] !== null ? Project::query()->find($data['project_id']) : null)
+            : $expense->project;
 
-        return Project::writable($expense->project_id, function () use ($expense, $data, $amount, $items) {
+        $items = $this->normaliseItems($project, $category, $data['items'] ?? []);
+        $shippingCost = array_key_exists('shipping_cost', $data) ? round((float) ($data['shipping_cost'] ?? 0), 2) : (float) $expense->shipping_cost;
+        $discountAmount = array_key_exists('discount_amount', $data) ? round((float) ($data['discount_amount'] ?? 0), 2) : (float) $expense->discount_amount;
+        $rawAmount = array_key_exists('amount', $data) ? $data['amount'] : ($items === [] ? $expense->amount : null);
+        $amount = $this->resolveAmount($items, $rawAmount, $shippingCost, $discountAmount);
+        $this->assertItemsWithinAmount($items, $amount, $discountAmount);
+
+        $dpPercent = array_key_exists('dp_percentage', $data)
+            ? ($data['dp_percentage'] !== null && $data['dp_percentage'] !== '' ? round((float) $data['dp_percentage'], 2) : null)
+            : ($expense->dp_percentage !== null ? (float) $expense->dp_percentage : null);
+        $dpAmount = $dpPercent !== null && $dpPercent > 0 ? round($amount * $dpPercent / 100, 2) : null;
+
+        return Project::writable($project?->id ?? $expense->project_id, function () use ($expense, $project, $category, $data, $amount, $shippingCost, $discountAmount, $dpPercent, $dpAmount, $items) {
             $expense = Expense::query()->lockForUpdate()->findOrFail($expense->id);
 
             if ($expense->isVoided()) {
@@ -68,8 +97,14 @@ class PurchaseService
             }
 
             $expense->fill([
+                'project_id' => $project?->id,
+                'category' => $category,
                 'expense_date' => $data['expense_date'] ?? $expense->expense_date,
                 'amount' => $amount,
+                'shipping_cost' => $shippingCost,
+                'discount_amount' => $discountAmount,
+                'dp_percentage' => $dpPercent,
+                'dp_amount' => $dpAmount,
                 'description' => $data['description'] ?? $expense->description,
             ]);
             $expense->save();
@@ -88,16 +123,16 @@ class PurchaseService
                 }
 
                 if ($existing !== null) {
-                    $settled = $existing->receivedQty() + $existing->undeliveredQty();
+                    $settled = round($existing->receivedQty() + $existing->undeliveredQty(), 3);
 
-                    if ($payload['qty'] < $settled) {
+                    if ($settled > $payload['qty'] + 0.0001) {
                         throw ValidationException::withMessages([
-                            'items' => "Qty \"{$existing->name}\" tidak boleh di bawah jumlah yang sudah diterima atau diretur ({$settled}).",
+                            'items' => "Qty \"{$existing->name}\" tidak boleh di bawah jumlah yang sudah diterima atau diretur (".Qty::format($settled).').',
                         ]);
                     }
 
                     if ($existing->isPriceLocked()
-                        && (float) $payload['unit_price'] !== (float) $existing->unit_price) {
+                        && abs((float) $payload['unit_price'] - (float) $existing->unit_price) > 0.001) {
                         throw ValidationException::withMessages([
                             'items' => "Harga \"{$existing->name}\" terkunci karena lot sudah dipakai.",
                         ]);
@@ -175,22 +210,24 @@ class PurchaseService
         $purchases = ExpenseItem::query()->where('order_item_id', $item->id)
             ->whereHas('expense', fn ($query) => $query->whereNull('voided_at'))
             ->get();
-        $received = (int) $purchases->sum(fn (ExpenseItem $purchase) => $purchase->receivedQty());
+        $received = round((float) $purchases->sum(fn (ExpenseItem $purchase) => $purchase->receivedQty()), 3);
 
         $allocated = $item->allocatedQty();
-        $incoming = (int) $purchases->sum(fn (ExpenseItem $purchase) => $purchase->remainingQty());
+        $incoming = round((float) $purchases->sum(fn (ExpenseItem $purchase) => $purchase->remainingQty()), 3);
         $covered = max($received, $allocated);
-        $need = max(0, $item->qty - $covered);
+        $need = max(0.0, round((float) $item->qty - $covered, 3));
+        $exactNeed = max(0.0, round($need - $incoming, 3));
 
         return [
-            'item_qty' => $item->qty,
+            'item_qty' => (float) $item->qty,
             'received' => $received,
             'incoming' => $incoming,
             'allocated' => $allocated,
             'need' => $need,
+            'exact_need' => $exactNeed,
             'reserve' => $reserve,
-            'reserve_covered' => min($reserve, max(0, $covered - $item->qty)),
-            'suggested' => max(0, $item->qty + $reserve - $covered - $incoming),
+            'reserve_covered' => min($reserve, max(0.0, round($covered - (float) $item->qty, 3))),
+            'suggested' => max(0.0, round((float) $item->qty + $reserve - $covered - $incoming, 3)),
         ];
     }
 
@@ -198,7 +235,7 @@ class PurchaseService
      * @param  array<int, array<string, mixed>>  $items
      * @return array<int, array<string, mixed>>
      */
-    private function normaliseItems(Project $project, array $items): array
+    private function normaliseItems(?Project $project, ExpenseCategory $category, array $items): array
     {
         $normalised = [];
 
@@ -207,7 +244,7 @@ class PurchaseService
                 continue;
             }
 
-            $qty = (int) ($item['qty'] ?? 0);
+            $qty = Qty::round($item['qty'] ?? 0);
 
             if ($qty <= 0) {
                 throw ValidationException::withMessages(['items' => 'Qty rincian harus lebih dari 0.']);
@@ -219,22 +256,43 @@ class PurchaseService
                 throw ValidationException::withMessages(['items' => 'Harga satuan tidak boleh negatif.']);
             }
 
+            $itemProjectId = isset($item['project_id']) && $item['project_id'] !== ''
+                ? (int) $item['project_id']
+                : $project?->id;
+
             $orderItemId = $item['order_item_id'] ?? null;
 
             if ($orderItemId !== null && $orderItemId !== '') {
                 $orderItem = OrderItem::query()->with('order')->find($orderItemId);
 
-                if ($orderItem === null || $orderItem->order->project_id !== $project->id) {
+                if ($orderItem === null) {
+                    throw ValidationException::withMessages(['items' => 'Item pesanan tidak ditemukan.']);
+                }
+
+                if ($itemProjectId !== null && $orderItem->order->project_id !== $itemProjectId) {
                     throw ValidationException::withMessages([
                         'items' => 'Item pesanan harus berasal dari proyek yang sama.',
                     ]);
                 }
+
+                $itemProjectId ??= $orderItem->order->project_id;
             } else {
                 $orderItemId = null;
             }
 
+            if ($category === ExpenseCategory::MultiProyek && $itemProjectId !== null) {
+                $targetProject = Project::query()->find($itemProjectId);
+
+                if ($targetProject?->isLocked()) {
+                    throw ValidationException::withMessages([
+                        'items' => "Proyek \"{$targetProject->name}\" sudah selesai atau dibatalkan.",
+                    ]);
+                }
+            }
+
             $normalised[] = [
                 'id' => $item['id'] ?? null,
+                'project_id' => $itemProjectId,
                 'order_item_id' => $orderItemId,
                 'name' => $item['name'],
                 'unit' => $item['unit'] ?? 'pcs',
@@ -249,10 +307,28 @@ class PurchaseService
     /**
      * @param  array<int, array<string, mixed>>  $items
      */
-    private function assertItemsWithinAmount(array $items, float $amount): void
+    private function resolveAmount(array $items, mixed $rawAmount, float $shippingCost, float $discountAmount): float
+    {
+        $itemsTotal = 0.0;
+
+        foreach ($items as $item) {
+            $itemsTotal += (float) $item['qty'] * (float) $item['unit_price'];
+        }
+
+        if ($rawAmount !== null && $rawAmount !== '') {
+            return round((float) $rawAmount, 2);
+        }
+
+        return round(max(0.0, $itemsTotal + $shippingCost - $discountAmount), 2);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $items
+     */
+    private function assertItemsWithinAmount(array $items, float $amount, float $discountAmount = 0.0): void
     {
         if ($amount <= 0) {
-            throw ValidationException::withMessages(['amount' => 'Nominal nota harus lebih dari 0.']);
+            throw ValidationException::withMessages(['amount' => 'Grand total pengeluaran harus lebih dari 0.']);
         }
 
         $total = 0.0;
@@ -261,7 +337,7 @@ class PurchaseService
             $total += (float) $item['qty'] * (float) $item['unit_price'];
         }
 
-        if ($total > $amount + 0.001) {
+        if (($total - $discountAmount) > $amount + 0.01) {
             throw ValidationException::withMessages([
                 'items' => 'Total rincian melebihi nominal nota.',
             ]);

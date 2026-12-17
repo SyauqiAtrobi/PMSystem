@@ -12,7 +12,7 @@ class GoodsReceipt extends Model
     protected function casts(): array
     {
         return [
-            'qty' => 'integer',
+            'qty' => 'float',
             'received_date' => 'date',
             'voided_at' => 'datetime',
         ];

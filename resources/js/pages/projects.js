@@ -48,9 +48,9 @@ export function initProjects() {
             {
                 label: 'Status',
                 render: (row) =>
-                    `<span class="badge badge-${row.status_badge}">${escapeHtml(row.status_label)}</span>${
+                    `<div class="flex flex-wrap gap-1"><span class="badge badge-${row.status_badge}">${escapeHtml(row.status_label)}</span>${
                         row.overdue ? ' <span class="badge badge-danger">Terlambat</span>' : ''
-                    }`,
+                    }${(row.order_summary ?? []).map((s) => `<span class="badge badge-neutral">${escapeHtml(s)}</span>`).join('')}</div>`,
             },
             {
                 label: 'Progres',
@@ -123,6 +123,35 @@ export function initProjects() {
 
     // Baris dimuat lewat fetch, jadi tombolnya ditangani dari tabel.
     document.getElementById('projects-table').addEventListener('click', (event) => {
+        const bulkButton = event.target.closest('[data-project-bulk]');
+        if (bulkButton) {
+            const ids = list.getSelectedIds();
+            if (ids.length === 0) {
+                return;
+            }
+            const action = bulkButton.dataset.projectBulk;
+            const labelsMap = {
+                berjalan: ['Tandai Berjalan', `Ubah status ${ids.length} proyek terpilih menjadi Berjalan?`, false],
+                archive: ['Arsipkan', `Arsipkan ${ids.length} proyek terpilih?`, true],
+                unarchive: ['Aktifkan', `Aktifkan kembali ${ids.length} proyek terpilih?`, false],
+                delete: ['Hapus', `Hapus ${ids.length} proyek terpilih yang belum memiliki data turunan?`, true],
+            };
+            const [acceptLabel, message, danger] = labelsMap[action];
+            confirmRequest(bulkButton, {
+                url: '/projects/bulk',
+                method: 'POST',
+                message,
+                danger,
+                acceptLabel,
+                body: { ids, action },
+                onDone: () => {
+                    list.clearSelection();
+                    list.load();
+                },
+            });
+            return;
+        }
+
         const button = event.target.closest('button[data-id]');
 
         if (!button) {

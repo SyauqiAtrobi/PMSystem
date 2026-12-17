@@ -29,28 +29,53 @@ class FinanceReportService
                 'revenue' => $this->revenueDetails($project->id, $from, $to),
                 'hpp' => $this->hppDetails($project->id, $from, $to),
                 'direct_cost' => $this->directCostDetails($project->id, $from, $to),
+                'deliveries' => $this->deliveryDetails($project->id, $from, $to),
                 'losses' => $this->lossDetails($project->id, $from, $to),
             ],
         ];
     }
 
     /**
-     * Seluruh angka laporan proyek (8.6). Satu sumber, tanpa rumus kedua di controller.
+     * Seluruh angka laporan proyek. Satu sumber, tanpa rumus kedua di controller.
      * Jumlah query tetap, berapa pun jumlah proyeknya.
      *
-     * Periode memakai tanggal tiap kejadian (BR-28). Nilai pesanan, estimasi, dan persediaan selalu posisi saat ini.
+     * Rumus bisnis:
+     * - Pendapatan di-breakdown: Nilai barang, Ongkir invoice, Tax.
+     * - Pengeluaran barang (+ ongkir supplier ke Peytions) = total pengeluaran proyek.
+     * - Profit barang = Nilai barang - Pengeluaran barang (+ ongkir supplier).
+     * - Selisih ongkir client = Ongkir invoice - Ongkir aktual kurir (multi pengiriman final ke client).
+     * - Hasil proyek = Profit barang + Selisih ongkir client - Kerugian.
      *
      * @param  array<int, int>  $projectIds
      * @return array<int, array<string, float|int|null>> id proyek => angka
      */
     public function metricsFor(array $projectIds, ?string $from = null, ?string $to = null): array
     {
+        if ($projectIds === []) {
+            return [];
+        }
+
         $sum = fn (Builder $query, string $value, string $column = 'project_id'): array => $query
             ->whereIn($column, $projectIds)
             ->groupBy($column)
             ->selectRaw("{$column} as id, SUM({$value}) as total")
             ->pluck('total', 'id')
             ->all();
+
+        $activeOrders = fn (): Builder => DB::table('orders')
+            ->whereNull('orders.cancelled_at')
+            ->when($from !== null || $to !== null, fn (Builder $q) => $q->where(function (Builder $dateQ) use ($from, $to) {
+                $dateExpr = 'COALESCE(orders.completed_at, orders.created_at)';
+                if ($from !== null) {
+                    $dateQ->whereRaw("{$dateExpr} >= ?", [$from]);
+                }
+                if ($to !== null) {
+                    $dateQ->whereRaw("{$dateExpr} < ?", [Carbon::parse($to)->addDay()->toDateString()]);
+                }
+            }));
+
+        $goodsExpr = 'CASE WHEN orders.package_price IS NOT NULL AND orders.package_price > 0 THEN orders.package_price * COALESCE(orders.package_qty, 1) ELSE COALESCE((SELECT SUM(oi.qty * oi.unit_price) FROM order_items oi WHERE oi.order_id = orders.id), 0) END';
+        $shippingExpr = 'CASE WHEN COALESCE(orders.shipping_cost, 0) > 0 THEN orders.shipping_cost ELSE COALESCE((SELECT SUM(od.customer_shipping_cost) FROM order_deliveries od WHERE od.order_id = orders.id), 0) END';
 
         $orderItems = $this->activeOrderItems(...);
         $credits = $this->customerCredits(...);
@@ -64,24 +89,50 @@ class FinanceReportService
         );
 
         $totals = [
-            'order_value' => $sum($orderItems(), 'order_items.qty * order_items.unit_price', 'orders.project_id'),
-            'order_revenue' => $sum(
-                $orderItems()->whereNotNull('orders.completed_at')->tap($this->period('orders.completed_at', $from, $to)),
-                'order_items.qty * order_items.unit_price',
+            'order_goods' => $sum($activeOrders(), $goodsExpr, 'orders.project_id'),
+            'order_shipping' => $sum($activeOrders(), $shippingExpr, 'orders.project_id'),
+            'order_tax' => $sum($activeOrders(), 'COALESCE(orders.tax_amount, 0)', 'orders.project_id'),
+            'order_value' => $sum(
+                DB::table('orders')->whereNull('orders.cancelled_at'),
+                "({$goodsExpr}) + ({$shippingExpr}) + COALESCE(orders.tax_amount, 0)",
+                'orders.project_id',
+            ),
+            'client_shipping_actual' => $sum(
+                DB::table('order_deliveries')
+                    ->join('orders', 'orders.id', '=', 'order_deliveries.order_id')
+                    ->whereNull('orders.cancelled_at')
+                    ->when($from !== null || $to !== null, fn (Builder $q) => $q->where(function (Builder $dateQ) use ($from, $to) {
+                        $dateExpr = 'COALESCE(order_deliveries.shipped_date, orders.completed_at, orders.created_at)';
+                        if ($from !== null) {
+                            $dateQ->whereRaw("{$dateExpr} >= ?", [$from]);
+                        }
+                        if ($to !== null) {
+                            $dateQ->whereRaw("{$dateExpr} < ?", [Carbon::parse($to)->addDay()->toDateString()]);
+                        }
+                    })),
+                'COALESCE(order_deliveries.actual_shipping_cost, 0)',
                 'orders.project_id',
             ),
             'untracked' => $sum($orderItems()->where('order_items.tracks_stock', false), '1', 'orders.project_id'),
             'credit' => $sum($credits()->tap($this->period('return_date', $from, $to)), 'credit_amount'),
             'all_credit' => $sum($credits(), 'credit_amount'),
             'hpp' => $sum($this->hppMovements($from, $to), '-m.qty * m.unit_cost', 'm.project_id'),
-            'expenses' => $sum(DB::table('expenses')->whereNull('voided_at')->tap($this->period('expense_date', $from, $to)), 'amount'),
-            'expense_items' => $sum(
+            // Pengeluaran langsung proyek (termasuk barang + ongkir supplier - diskon).
+            'expenses_single' => $sum(
+                DB::table('expenses')->whereNull('voided_at')->whereNotNull('project_id')->tap($this->period('expense_date', $from, $to)),
+                'amount',
+                'project_id',
+            ),
+            // Pengeluaran multi-proyek (header project_id NULL, proyek ada di expense_items.project_id).
+            'expenses_multi' => $sum(
                 DB::table('expense_items')
                     ->join('expenses', 'expenses.id', '=', 'expense_items.expense_id')
                     ->whereNull('expenses.voided_at')
+                    ->whereNull('expenses.project_id')
+                    ->whereNotNull('expense_items.project_id')
                     ->tap($this->period('expenses.expense_date', $from, $to)),
                 'expense_items.qty * expense_items.unit_price',
-                'expenses.project_id',
+                'expense_items.project_id',
             ),
             'losses' => $sum(
                 DB::table('loss_records')->where('status', 'diverifikasi')->whereNull('voided_at')->tap($this->period('incident_date', $from, $to)),
@@ -98,23 +149,40 @@ class FinanceReportService
 
         foreach ($projectIds as $projectId) {
             $value = fn (string $key): float => round((float) ($totals[$key][$projectId] ?? 0), 2);
-            $revenue = round($value('order_revenue') - $value('credit'), 2);
-            $grossProfit = round($revenue - $value('hpp'), 2);
-            $directCost = round($value('expenses') - $value('expense_items'), 2);
+            $goodsRevenue = round($value('order_goods') - $value('credit'), 2);
+            $shippingRevenue = $value('order_shipping');
+            $taxRevenue = $value('order_tax');
+            $revenue = round($goodsRevenue + $shippingRevenue + $taxRevenue, 2);
+
+            $purchaseCost = round($value('expenses_single') + $value('expenses_multi'), 2);
+            $clientShippingActual = $value('client_shipping_actual');
+
+            $goodsProfit = round($goodsRevenue - $purchaseCost, 2);
+            $shippingProfit = round($shippingRevenue - $clientShippingActual, 2);
+            $grossProfit = round($goodsProfit + $shippingProfit, 2);
+            $projectResult = round($grossProfit - $value('losses'), 2);
+
             $actualIn = round($value('cash_in') + $value('refund_in'), 2);
-            $actualOut = round($value('expenses') + $value('cash_out') + $value('refund_out'), 2);
+            $actualOut = round($purchaseCost + $clientShippingActual + $value('cash_out') + $value('refund_out'), 2);
 
             $metrics[$projectId] = [
                 'order_value' => $value('order_value'),
+                'goods_revenue' => $goodsRevenue,
+                'shipping_revenue' => $shippingRevenue,
+                'tax_revenue' => $taxRevenue,
                 'revenue' => $revenue,
-                'order_revenue' => $value('order_revenue'),
+                'order_revenue' => $value('order_goods'),
                 'return_credit' => $value('credit'),
                 'hpp' => $value('hpp'),
+                'purchase_cost' => $purchaseCost,
+                'direct_cost' => $purchaseCost,
+                'goods_profit' => $goodsProfit,
+                'client_shipping_actual' => $clientShippingActual,
+                'shipping_profit' => $shippingProfit,
                 'gross_profit' => $grossProfit,
-                'margin' => $this->margin($grossProfit, $revenue),
-                'direct_cost' => $directCost,
+                'margin' => $this->margin($grossProfit, $goodsRevenue + $shippingRevenue),
                 'losses' => $value('losses'),
-                'project_result' => round($grossProfit - $directCost - $value('losses'), 2),
+                'project_result' => $projectResult,
                 'actual_in' => $actualIn,
                 'actual_out' => $actualOut,
                 'cash_difference' => round($actualIn - $actualOut, 2),
@@ -138,11 +206,16 @@ class FinanceReportService
         $metrics = collect($this->metricsFor($projectIds, $from, $to));
         $totals = [];
 
-        foreach (['revenue', 'hpp', 'gross_profit', 'direct_cost', 'losses', 'project_result'] as $key) {
+        foreach ([
+            'goods_revenue', 'shipping_revenue', 'tax_revenue', 'revenue',
+            'hpp', 'purchase_cost', 'direct_cost', 'goods_profit',
+            'client_shipping_actual', 'shipping_profit', 'gross_profit',
+            'losses', 'project_result',
+        ] as $key) {
             $totals[$key] = round((float) $metrics->sum($key), 2);
         }
 
-        return $totals + ['margin' => $this->margin($totals['gross_profit'], $totals['revenue'])];
+        return $totals + ['margin' => $this->margin($totals['gross_profit'], $totals['goods_revenue'] + $totals['shipping_revenue'])];
     }
 
     private function activeOrderItems(): Builder
@@ -188,18 +261,27 @@ class FinanceReportService
             ->where('returns.status', '!=', 'dibatalkan')
             ->where('returns.credit_amount', '>', 0)
             ->tap($this->period('returns.return_date', $from, $to))
-            ->selectRaw('returns.code as reference, returns.id as return_id, NULL as order_id, returns.return_date as date, order_items.name, -returns.qty as qty, order_items.unit_price, -returns.credit_amount as amount')
+            ->selectRaw('returns.code as reference, returns.id as return_id, NULL as order_id, returns.return_date as date, order_items.name, -returns.qty as qty, order_items.unit_price, -returns.credit_amount as amount, -returns.credit_amount as goods_amount, 0 as shipping_amount, 0 as tax_amount')
             ->orderBy('returns.id')
             ->get();
 
-        return DB::table('order_items')
-            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+        $goodsExpr = 'CASE WHEN orders.package_price IS NOT NULL AND orders.package_price > 0 THEN orders.package_price * COALESCE(orders.package_qty, 1) ELSE COALESCE((SELECT SUM(oi.qty * oi.unit_price) FROM order_items oi WHERE oi.order_id = orders.id), 0) END';
+        $shippingExpr = 'CASE WHEN COALESCE(orders.shipping_cost, 0) > 0 THEN orders.shipping_cost ELSE COALESCE((SELECT SUM(od.customer_shipping_cost) FROM order_deliveries od WHERE od.order_id = orders.id), 0) END';
+
+        return DB::table('orders')
             ->where('orders.project_id', $projectId)
             ->whereNull('orders.cancelled_at')
-            ->whereNotNull('orders.completed_at')
-            ->tap($this->period('orders.completed_at', $from, $to))
-            ->selectRaw('orders.code as reference, NULL as return_id, orders.id as order_id, DATE(orders.completed_at) as date, order_items.name, order_items.qty, order_items.unit_price, order_items.qty * order_items.unit_price as amount')
-            ->orderByDesc('orders.completed_at')
+            ->when($from !== null || $to !== null, fn (Builder $q) => $q->where(function (Builder $dateQ) use ($from, $to) {
+                $dateExpr = 'COALESCE(orders.completed_at, orders.created_at)';
+                if ($from !== null) {
+                    $dateQ->whereRaw("{$dateExpr} >= ?", [$from]);
+                }
+                if ($to !== null) {
+                    $dateQ->whereRaw("{$dateExpr} < ?", [Carbon::parse($to)->addDay()->toDateString()]);
+                }
+            }))
+            ->selectRaw("orders.code as reference, NULL as return_id, orders.id as order_id, DATE(COALESCE(orders.completed_at, orders.created_at)) as date, orders.company_name as name, NULL as qty, NULL as unit_price, ({$goodsExpr}) as goods_amount, ({$shippingExpr}) as shipping_amount, COALESCE(orders.tax_amount, 0) as tax_amount, ({$goodsExpr}) + ({$shippingExpr}) + COALESCE(orders.tax_amount, 0) as amount")
+            ->orderByDesc('orders.id')
             ->get()
             ->concat($returns)
             ->map(fn ($row) => (array) $row)
@@ -244,15 +326,17 @@ class FinanceReportService
     }
 
     /**
+     * Rincian seluruh pengeluaran barang & ongkir supplier pada proyek ini.
+     *
      * @return array<int, array<string, mixed>>
      */
     private function directCostDetails(int $projectId, ?string $from, ?string $to): array
     {
-        return DB::table('expenses')
+        $single = DB::table('expenses')
             ->where('project_id', $projectId)
             ->whereNull('voided_at')
             ->tap($this->period('expense_date', $from, $to))
-            ->selectRaw('id, code as reference, description, expense_date, amount, (SELECT COALESCE(SUM(expense_items.qty * expense_items.unit_price), 0) FROM expense_items WHERE expense_items.expense_id = expenses.id) as items_total')
+            ->selectRaw('id, code as reference, description, expense_date, amount, shipping_cost, discount_amount')
             ->get()
             ->map(fn ($row) => [
                 'expense_id' => $row->id,
@@ -260,9 +344,56 @@ class FinanceReportService
                 'name' => $row->description,
                 'date' => $row->expense_date,
                 'amount' => (float) $row->amount,
-                'items_total' => (float) $row->items_total,
-                'direct' => round((float) $row->amount - (float) $row->items_total, 2),
-            ])
+                'direct' => (float) $row->amount,
+            ]);
+
+        $multi = DB::table('expense_items')
+            ->join('expenses', 'expenses.id', '=', 'expense_items.expense_id')
+            ->whereNull('expenses.voided_at')
+            ->whereNull('expenses.project_id')
+            ->where('expense_items.project_id', $projectId)
+            ->tap($this->period('expenses.expense_date', $from, $to))
+            ->selectRaw('expenses.id as expense_id, expenses.code as reference, expense_items.name, expenses.expense_date as date, expense_items.qty, expense_items.unit_price, expense_items.qty * expense_items.unit_price as amount')
+            ->get()
+            ->map(fn ($row) => [
+                'expense_id' => $row->expense_id,
+                'reference' => $row->reference,
+                'name' => $row->name,
+                'date' => $row->date,
+                'qty' => (float) $row->qty,
+                'unit_price' => (float) $row->unit_price,
+                'amount' => round((float) $row->amount, 2),
+                'direct' => round((float) $row->amount, 2),
+            ]);
+
+        return $single->concat($multi)->all();
+    }
+
+    /**
+     * Rincian ongkir aktual ke kurir untuk pengiriman final ke client (multi pengiriman).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function deliveryDetails(int $projectId, ?string $from, ?string $to): array
+    {
+        return DB::table('order_deliveries')
+            ->join('orders', 'orders.id', '=', 'order_deliveries.order_id')
+            ->where('orders.project_id', $projectId)
+            ->whereNull('orders.cancelled_at')
+            ->when($from !== null || $to !== null, fn (Builder $q) => $q->where(function (Builder $dateQ) use ($from, $to) {
+                $dateExpr = 'COALESCE(order_deliveries.shipped_date, orders.completed_at, orders.created_at)';
+                if ($from !== null) {
+                    $dateQ->whereRaw("{$dateExpr} >= ?", [$from]);
+                }
+                if ($to !== null) {
+                    $dateQ->whereRaw("{$dateExpr} < ?", [Carbon::parse($to)->addDay()->toDateString()]);
+                }
+            }))
+            ->selectRaw('orders.id as order_id, orders.code as reference, order_deliveries.courier_name as name, order_deliveries.tracking_number, order_deliveries.shipped_date as date, order_deliveries.customer_shipping_cost, order_deliveries.actual_shipping_cost as amount')
+            ->orderBy('order_deliveries.shipped_date')
+            ->orderBy('order_deliveries.id')
+            ->get()
+            ->map(fn ($row) => (array) $row)
             ->all();
     }
 
@@ -372,10 +503,7 @@ class FinanceReportService
     }
 
     /**
-     * Identitas rekonsiliasi BR-30 per baris pembelian beserta jumlahnya:
-     * pembelian = belum datang + persediaan + HPP bersih + kerugian + retur dalam proses + refund terealisasi − penyesuaian tambah.
-     *
-     * Lot pindahan diikutkan ke baris asalnya. Stok manual dan kerugian di luar lot bukan bagian pembelian.
+     * Identitas rekonsiliasi BR-30 per baris pembelian beserta jumlahnya.
      *
      * @return array<string, mixed>
      */
@@ -384,7 +512,10 @@ class FinanceReportService
         $items = DB::table('expense_items')
             ->join('expenses', 'expenses.id', '=', 'expense_items.expense_id')
             ->whereNull('expenses.voided_at')
-            ->when($projectId !== null, fn (Builder $query) => $query->where('expenses.project_id', $projectId))
+            ->when($projectId !== null, fn (Builder $query) => $query->where(function (Builder $q) use ($projectId) {
+                $q->where('expense_items.project_id', $projectId)
+                    ->orWhere(fn (Builder $fallback) => $fallback->whereNull('expense_items.project_id')->where('expenses.project_id', $projectId));
+            }))
             ->orderBy('expense_items.id')
             ->get(['expense_items.id', 'expense_items.name', 'expense_items.qty', 'expense_items.unit_price']);
 
@@ -393,9 +524,17 @@ class FinanceReportService
         $lotIds = array_keys($lotItems);
 
         $byItem = function (Builder $query, string $value, string $key = 'expense_item_id') use ($itemIds): array {
+            if ($itemIds === []) {
+                return [];
+            }
+
             return $query->whereIn($key, $itemIds)->groupBy($key)->selectRaw("{$key} as id, SUM({$value}) as total")->pluck('total', 'id')->all();
         };
         $byLot = function (Builder $query, string $value, string $key = 'stock_lot_id') use ($lotIds, $lotItems): array {
+            if ($lotIds === []) {
+                return [];
+            }
+
             $totals = [];
 
             foreach ($query->whereIn($key, $lotIds)->groupBy($key)->selectRaw("{$key} as id, SUM({$value}) as total")->pluck('total', 'id') as $lotId => $total) {
@@ -450,8 +589,8 @@ class FinanceReportService
         $lines = $items->map(function (object $item) use ($received, $notSent, $inventory, $hpp, $adjustmentIn, $lotLosses, $returnLosses, $openValue, $openRefunds, $openReplaced, $refunds): array {
             $value = fn (array $totals): float => (float) ($totals[$item->id] ?? 0);
             $line = [
-                'purchase_value' => $item->qty * (float) $item->unit_price,
-                'undelivered' => ($item->qty - $value($received) - $value($notSent)) * (float) $item->unit_price,
+                'purchase_value' => (float) $item->qty * (float) $item->unit_price,
+                'undelivered' => ((float) $item->qty - $value($received) - $value($notSent)) * (float) $item->unit_price,
                 'inventory' => $value($inventory),
                 'hpp' => $value($hpp),
                 'losses' => $value($lotLosses) + $value($returnLosses),
@@ -491,6 +630,10 @@ class FinanceReportService
      */
     private function lotsByExpenseItem(array $itemIds): array
     {
+        if ($itemIds === []) {
+            return [];
+        }
+
         $level = DB::table('stock_lots')->whereIn('expense_item_id', $itemIds)->pluck('expense_item_id', 'id')->all();
         $lots = $level;
 
@@ -505,8 +648,6 @@ class FinanceReportService
 
     /**
      * Deret bulanan untuk dashboard, bulan berjalan di akhir. Jumlah query tetap.
-     *
-     * Kas memakai buku kas yang sama dengan laporan Keuangan; penjualan memakai pendapatan yang sama dengan Profit.
      *
      * @return array<int, array{month: string, from: string, to: string, income?: float, expense?: float, sales?: float}>
      */
@@ -524,12 +665,18 @@ class FinanceReportService
                 ->groupBy('bucket')
                 ->pluck('total', 'bucket')
             : collect();
+
+        $goodsExpr = 'CASE WHEN orders.package_price IS NOT NULL AND orders.package_price > 0 THEN orders.package_price * COALESCE(orders.package_qty, 1) ELSE COALESCE((SELECT SUM(oi.qty * oi.unit_price) FROM order_items oi WHERE oi.order_id = orders.id), 0) END';
+        $shippingExpr = 'CASE WHEN COALESCE(orders.shipping_cost, 0) > 0 THEN orders.shipping_cost ELSE COALESCE((SELECT SUM(od.customer_shipping_cost) FROM order_deliveries od WHERE od.order_id = orders.id), 0) END';
+        $dateExpr = 'COALESCE(orders.completed_at, orders.created_at)';
+
         $revenue = $withSales
-            ? $this->activeOrderItems()
+            ? DB::table('orders')
+                ->whereNull('orders.cancelled_at')
                 ->whereIn('orders.project_id', $projects)
-                ->whereNotNull('orders.completed_at')
-                ->tap($this->period('orders.completed_at', $from, $to))
-                ->selectRaw("{$month('orders.completed_at')} as bucket, SUM(order_items.qty * order_items.unit_price) as total")
+                ->whereRaw("{$dateExpr} >= ?", [$from])
+                ->whereRaw("{$dateExpr} < ?", [Carbon::parse($to)->addDay()->toDateString()])
+                ->selectRaw("{$month($dateExpr)} as bucket, SUM(({$goodsExpr}) + ({$shippingExpr}) + COALESCE(orders.tax_amount, 0)) as total")
                 ->groupBy('bucket')
                 ->pluck('total', 'bucket')
             : collect();

@@ -106,8 +106,10 @@ export function stockTable(id, options = {}) {
         {
             label: 'Barang',
             render: (row) => `<span class="ship-name"><span class="ship-icon" aria-hidden="true"><i class="fa-solid fa-box"></i></span><span class="min-w-0"><strong class="block break-words">${escapeHtml(row.name)}</strong>
-                <span class="block text-label text-muted">Lot #${row.id} · ${escapeHtml(row.unit)}</span></span></span>`,
+                <span class="block text-label text-muted">Lot #${row.id} · ${escapeHtml(row.unit)}${row.notes ? ` · ${escapeHtml(row.notes)}` : ''}</span></span></span>`,
         },
+        { label: 'SKU', render: (row) => (row.sku ? `<span class="code-chip">${escapeHtml(row.sku)}</span>` : '<span class="text-muted">-</span>') },
+        { label: 'Kategori', render: (row) => (row.category ? `<span class="badge badge-info">${escapeHtml(row.category)}</span>` : '<span class="text-muted">-</span>') },
         { label: 'Proyek', render: (row) => `<span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-folder-open text-brand" aria-hidden="true"></i>${escapeHtml(row.project ?? '-')}</span>` },
         { label: 'Asal proyek', render: (row) => escapeHtml(row.origin_project ?? '-') },
         { label: 'Fisik', align: 'right', render: (row) => `<span class="tabular-nums">${formatNumber(row.qty_on_hand)} ${escapeHtml(row.unit)}</span>` },
@@ -135,7 +137,7 @@ export function stockTable(id, options = {}) {
 
     const list = table(id, {
         ...options,
-        filters: ['project_id', 'available'],
+        filters: ['project_id', 'category', 'available'],
         rowHref: (row) => row.url,
         columns: columns.filter((column) => labels.includes(column.label)),
         onLoad: ({ items, summary }) => {

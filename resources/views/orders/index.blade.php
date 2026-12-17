@@ -19,7 +19,14 @@
 
 @section('content')
     <x-data-table id="orders-table" :url="route('orders.data')" search-placeholder="Cari kode, invoice, perusahaan, PIC"
+        :selectable="true"
         :columns="$columns" empty="Belum ada pesanan.">
+        <x-slot:bulk>
+            <button type="button" class="btn btn-secondary btn-sm" data-order-bulk="advance"><i class="fa-solid fa-forward-step" aria-hidden="true"></i> Lanjut Status</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-order-bulk="invoice_sent"><i class="fa-solid fa-file-invoice" aria-hidden="true"></i> Tandai Invoice Terkirim</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-order-bulk="physical_invoice_sent"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Invoice Fisik Terkirim</button>
+            <button type="button" class="btn btn-primary btn-sm" data-order-bulk-labels><i class="fa-solid fa-tag" aria-hidden="true"></i> Cetak Label Terpilih</button>
+        </x-slot:bulk>
         <x-slot:actions>
             @if ($canCreate)
                 <button type="button" class="btn btn-primary" data-modal-open="order-project-modal">

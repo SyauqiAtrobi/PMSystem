@@ -7,6 +7,10 @@
     // Halaman detail memuat konteksnya sendiri di dalam kartu; header cukup kode pesanan.
     $subheading = $order ? null : 'Untuk proyek '.$project->name;
     $rupiah = fn ($value) => 'Rp'.number_format((float) $value, 0, ',', '.');
+    $fmtQty = fn ($value) => \App\Support\Qty::format($value);
+    $paymentPresets = ['DP 50%', 'TOP 7', 'TOP 30', 'Full Amount'];
+    $currentPayment = $order?->payment_terms ?? '';
+    $isCustomPayment = $currentPayment !== '' && ! in_array($currentPayment, $paymentPresets, true);
 @endphp
 
 @section('content')
@@ -21,9 +25,14 @@
             $checked = $order->items->filter->isChecked()->count();
             $itemCount = $order->items->count();
             $percent = $itemCount > 0 ? (int) round($checked / $itemCount * 100) : 0;
-            $total = $order->items->sum(fn ($item) => $item->subtotal());
-            $stockUnits = number_format($order->items->flatMap->allocations->sum('qty'), 0, ',', '.');
+            $goodsTotal = $order->goodsTotal();
+            $shippingCost = (float) ($order->shipping_cost ?? 0);
+            $subtotal = $order->subtotalAmount();
+            $taxAmount = $order->computedTaxAmount();
+            $total = $order->total();
+            $stockUnits = $fmtQty($order->items->flatMap->allocations->sum('qty'));
             $canFinish = $canComplete && $next === \App\Enums\OrderStatus::Selesai;
+            $canManageDeliveries = ($canEdit || $canProgress) && ! $order->isCancelled() && ! $project->isLocked();
         @endphp
 
             @if ($order->isCancelled())
@@ -39,6 +48,10 @@
                         <span class="flex flex-wrap items-center gap-1.5">
                             <x-status-badge :tone="$order->status->badge()" :label="$order->status->label()" />
                             @if ($order->invoice_sent_at)<x-status-badge tone="success" label="Invoice terkirim" />@endif
+                            @if ($order->physical_invoice_required)
+                                <x-status-badge :tone="$order->physical_invoice_sent ? 'success' : 'warning'" :label="$order->physical_invoice_sent ? 'Invoice fisik terkirim' : 'Perlu kirim invoice fisik'" />
+                            @endif
+                            @if ($order->issue_bupot)<x-status-badge tone="info" label="Terbit Bupot" />@endif
                             @if ($order->is_self_pickup)<x-status-badge tone="info" label="Ambil sendiri" />@endif
                         </span>
                         <div class="order-title">
@@ -49,11 +62,19 @@
                             <i class="fa-solid fa-folder-open" aria-hidden="true"></i><span class="truncate">{{ $project->code }} · {{ $project->name }}</span>
                         </a>
                     </div>
-                    @if ($canEdit)
-                        <button type="button" class="btn btn-secondary btn-sm shrink-0" data-order-edit>
-                            <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i> Ubah
-                        </button>
-                    @endif
+                    <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <a href="{{ route('orders.print.spk', $order) }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
+                            <i class="fa-solid fa-print" aria-hidden="true"></i> Cetak SPK
+                        </a>
+                        <a href="{{ route('orders.print.label', $order) }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
+                            <i class="fa-solid fa-tag" aria-hidden="true"></i> Cetak Label
+                        </a>
+                        @if ($canEdit)
+                            <button type="button" class="btn btn-secondary btn-sm" data-order-edit>
+                                <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i> Ubah
+                            </button>
+                        @endif
+                    </div>
                 </div>
 
                 <div class="order-stats">
@@ -162,11 +183,11 @@
                                         <div class="min-w-0">
                                             <p class="item-name">{{ $item->name }}</p>
                                             <p class="item-meta">
-                                                <span class="tabular-nums">{{ number_format($item->qty, 0, ',', '.') }} {{ $item->unit }}</span>
-                                                @if ($canSeeAmounts)× <span class="tabular-nums">{{ $rupiah($item->unit_price) }}</span>@endif
+                                                <span class="tabular-nums">{{ $fmtQty($item->qty) }} {{ $item->unit }}</span>
+                                                @if ($canSeeAmounts && (float) $item->unit_price > 0)× <span class="tabular-nums">{{ $rupiah($item->unit_price) }}</span>@endif
                                             </p>
                                         </div>
-                                        @if ($canSeeAmounts)
+                                        @if ($canSeeAmounts && (float) $item->unit_price > 0)
                                             <p class="item-subtotal tabular-nums">{{ $rupiah($item->subtotal()) }}</p>
                                         @endif
                                     </div>
@@ -209,7 +230,36 @@
                         @endforeach
                     </ul>
                     @if ($canSeeAmounts)
-                        <div class="card-footer order-total">Total <span class="tabular-nums">{{ $rupiah($total) }}</span></div>
+                        <div class="card-footer flex-col items-stretch gap-1.5">
+                            @if ($order->package_price !== null && (float) $order->package_price > 0)
+                                <div class="flex justify-between text-label text-muted">
+                                    <span>Harga 1 paket ({{ $fmtQty($order->package_qty ?: 1) }} × {{ $rupiah($order->package_price) }})</span>
+                                    <span class="tabular-nums">{{ $rupiah($goodsTotal) }}</span>
+                                </div>
+                            @elseif ($shippingCost > 0 || $taxAmount > 0)
+                                <div class="flex justify-between text-label text-muted">
+                                    <span>Nilai barang</span>
+                                    <span class="tabular-nums">{{ $rupiah($goodsTotal) }}</span>
+                                </div>
+                            @endif
+                            @if ($shippingCost > 0)
+                                <div class="flex justify-between text-label text-muted">
+                                    <span>Ongkir</span>
+                                    <span class="tabular-nums">{{ $rupiah($shippingCost) }}</span>
+                                </div>
+                            @endif
+                            @if ($taxAmount > 0 || (float) $order->tax_percent > 0)
+                                <div class="flex justify-between text-label text-muted">
+                                    <span>Subtotal</span>
+                                    <span class="tabular-nums">{{ $rupiah($subtotal) }}</span>
+                                </div>
+                                <div class="flex justify-between text-label text-muted">
+                                    <span>Tax ({{ $fmtQty($order->tax_percent) }}%)</span>
+                                    <span class="tabular-nums">{{ $rupiah($taxAmount) }}</span>
+                                </div>
+                            @endif
+                            <div class="order-total"><span>Grand Total</span> <span class="tabular-nums">{{ $rupiah($total) }}</span></div>
+                        </div>
                     @endif
                 </section>
 
@@ -222,6 +272,10 @@
                                 ['fa-user', 'PIC', $order->pic_name, null],
                                 ['fa-phone', 'Telepon', $order->phone, $order->phone ? 'tel:'.preg_replace('/[^\d+]/', '', $order->phone) : null],
                                 ['fa-file-invoice', 'Kode invoice', $order->invoice_code, null],
+                                ['fa-credit-card', 'Cara pembayaran', $order->payment_terms, null],
+                                ['fa-truck', 'Opsi kurir', $order->is_self_pickup ? 'Ambil sendiri' : $order->courier_option, null],
+                                ['fa-envelope-open-text', 'Invoice fisik', $order->physical_invoice_required ? ($order->physical_invoice_sent ? 'Perlu dikirim · Sudah dikirim' : 'Perlu dikirim · Belum dikirim') : 'Tidak perlu dikirim', null],
+                                ['fa-file-shield', 'Terbit Bupot', $order->issue_bupot ? 'Ya' : 'Tidak', null],
                                 ['fa-location-dot', 'Alamat kirim', $order->shipping_address, null],
                                 ['fa-note-sticky', 'Catatan', $order->notes, null],
                             ] as [$icon, $term, $value, $link])
@@ -231,6 +285,75 @@
                                 </div>
                             @endforeach
                         </dl>
+                    </section>
+
+                    <section class="card" aria-label="Detail pengiriman">
+                        <div class="card-header">
+                            <span><i class="fa-solid fa-truck-fast text-brand" aria-hidden="true"></i> Detail pengiriman ({{ $order->deliveries->count() }})</span>
+                            @if ($canManageDeliveries)
+                                <button type="button" class="btn btn-secondary btn-sm" data-delivery-add>
+                                    <i class="fa-solid fa-plus" aria-hidden="true"></i> Tambah kirim
+                                </button>
+                            @endif
+                        </div>
+                        <div class="card-body space-y-3">
+                            @forelse ($order->deliveries as $index => $delivery)
+                                <div class="rounded-lg border border-line bg-page p-3 space-y-2">
+                                    <div class="flex items-start justify-between gap-2">
+                                        <div class="min-w-0">
+                                            <p class="font-semibold">#{{ $index + 1 }} · {{ $delivery->courier_name }}</p>
+                                            <p class="text-label text-muted">
+                                                {{ $delivery->shipped_date ? $delivery->shipped_date->translatedFormat('d M Y') : 'Tanggal belum diisi' }}
+                                            </p>
+                                        </div>
+                                        @if ($canManageDeliveries)
+                                            @php
+                                                $deliveryPayload = [
+                                                    'id' => $delivery->id,
+                                                    'courier_name' => $delivery->courier_name,
+                                                    'tracking_number' => $delivery->tracking_number,
+                                                    'shipped_date' => $delivery->shipped_date?->toDateString(),
+                                                    'customer_shipping_cost' => $canSeeAmounts ? (float) $delivery->customer_shipping_cost : null,
+                                                    'actual_shipping_cost' => $canSeeAmounts ? (float) $delivery->actual_shipping_cost : null,
+                                                    'notes' => $delivery->notes,
+                                                ];
+                                            @endphp
+                                            <div class="flex items-center gap-1 shrink-0">
+                                                <button type="button" class="btn btn-ghost btn-sm" data-delivery-edit
+                                                    data-delivery="{{ json_encode($deliveryPayload) }}" aria-label="Ubah pengiriman"><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i></button>
+                                                <button type="button" class="btn btn-ghost btn-sm text-danger" data-delivery-delete="{{ $delivery->id }}" aria-label="Hapus pengiriman"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
+                                            </div>
+                                        @endif
+                                    </div>
+                                    @if ($delivery->tracking_number)
+                                        <p class="text-label">
+                                            <span class="text-muted">Resi / Tracking:</span>
+                                            @if (str_starts_with($delivery->tracking_number, 'http://') || str_starts_with($delivery->tracking_number, 'https://'))
+                                                <a href="{{ $delivery->tracking_number }}" target="_blank" rel="noopener" class="link-action break-all">{{ $delivery->tracking_number }}</a>
+                                            @else
+                                                <span class="font-medium break-all">{{ $delivery->tracking_number }}</span>
+                                            @endif
+                                        </p>
+                                    @endif
+                                    @if ($canSeeAmounts)
+                                        <div class="grid grid-cols-2 gap-2 text-label">
+                                            <div><span class="block text-muted">Ongkir cust</span><span class="font-medium tabular-nums">{{ $rupiah($delivery->customer_shipping_cost) }}</span></div>
+                                            <div><span class="block text-muted">Ongkir asli kurir</span><span class="font-medium tabular-nums">{{ $rupiah($delivery->actual_shipping_cost) }}</span></div>
+                                        </div>
+                                    @endif
+                                    @if ($delivery->notes)
+                                        <p class="text-label text-muted whitespace-pre-line">{{ $delivery->notes }}</p>
+                                    @endif
+                                    @if ($delivery->attachments->isNotEmpty())
+                                        <div class="pt-1">
+                                            <x-attachment-list :attachments="$delivery->attachments" />
+                                        </div>
+                                    @endif
+                                </div>
+                            @empty
+                                <p class="text-muted">Belum ada detail pengiriman ke client.</p>
+                            @endforelse
+                        </div>
                     </section>
 
                     <section class="card" aria-label="Dokumen">
@@ -290,9 +413,8 @@
                             <x-form-field name="pic_name" label="PIC" :value="$order?->pic_name" :required="true" />
                             <x-phone-input name="phone" label="Telepon" :value="$order?->phone" :required="true" help="Awalan 0 dibuang otomatis." />
                             <x-form-field name="invoice_code" label="Kode invoice" :value="$order?->invoice_code" :help="$order ? null : 'Kosongkan untuk nomor otomatis.'" />
-                            @unless ($order)
-                                <x-form-field name="code" label="Kode pesanan" help="Kosongkan untuk nomor otomatis." />
-                            @endunless
+                            <x-form-field name="code" label="Kode pesanan" :value="$order?->code" :help="$order ? 'Dapat diubah bila kode pesanan belum sesuai atau lupa diisi.' : 'Kosongkan untuk nomor otomatis.'" />
+                            <x-form-field name="courier_option" label="Opsi kurir" :value="$order?->courier_option" placeholder="Mis. Lalamove, JNE, Deliveree, Kurir Internal" />
                             <x-form-field class="space-y-1 sm:col-span-2" name="shipping_address" label="Alamat kirim" type="textarea" :value="$order?->shipping_address" :required="true" />
                             <x-form-field class="space-y-1 sm:col-span-2" name="notes" label="Catatan" type="textarea" :value="$order?->notes" />
                         </div>
@@ -301,6 +423,9 @@
                             @foreach ([
                                 'is_self_pickup' => ['fa-person-walking-luggage', 'Ambil sendiri', 'Pelanggan mengambil pesanan sendiri', $order?->is_self_pickup],
                                 'invoice_sent' => ['fa-file-invoice', 'Invoice sudah dikirim', 'Tandai bila invoice telah diterima pelanggan', $order?->invoice_sent_at !== null],
+                                'physical_invoice_required' => ['fa-envelope-open-text', 'Invoice fisik perlu dikirim', 'Centang bila pelanggan meminta invoice fisik', $order?->physical_invoice_required],
+                                'physical_invoice_sent' => ['fa-paper-plane', 'Invoice fisik sudah dikirim', 'Tandai bila invoice fisik sudah dikirimkan', $order?->physical_invoice_sent],
+                                'issue_bupot' => ['fa-file-shield', 'Terbit Bupot', 'Centang bila transaksi menerbitkan bukti potong', $order?->issue_bupot],
                             ] as $name => [$icon, $title, $hint, $value])
                                 <label class="toggle-card">
                                     <input type="hidden" name="{{ $name }}" value="0">
@@ -338,14 +463,14 @@
                                         </div>
                                         <div>
                                             <label class="label" for="item-{{ $index }}-qty">Qty <span class="text-danger" aria-hidden="true">*</span></label>
-                                            <input id="item-{{ $index }}-qty" class="input text-right" type="number" inputmode="numeric" min="1" name="items[{{ $index }}][qty]" value="{{ $item?->qty ?? 1 }}" data-item-qty>
+                                            <input id="item-{{ $index }}-qty" class="input text-right" type="text" inputmode="decimal" name="items[{{ $index }}][qty]" value="{{ $item ? $fmtQty($item->qty) : '1' }}" data-item-qty>
                                         </div>
                                         <div>
                                             <label class="label" for="item-{{ $index }}-unit">Satuan</label>
                                             <input id="item-{{ $index }}-unit" class="input" name="items[{{ $index }}][unit]" value="{{ $item?->unit ?? 'pcs' }}">
                                         </div>
                                         <div class="item-col-price">
-                                            <x-money-input id="item-{{ $index }}-price" name="items[{{ $index }}][unit_price]" label="Harga satuan" :value="$item?->unit_price" :required="true" />
+                                            <x-money-input id="item-{{ $index }}-price" name="items[{{ $index }}][unit_price]" label="Harga satuan (opsional)" :value="$item && (float) $item->unit_price > 0 ? $item->unit_price : null" :required="false" />
                                         </div>
                                         <div class="item-col-notes">
                                             <label class="label" for="item-{{ $index }}-notes">Catatan item</label>
@@ -369,8 +494,53 @@
                     </div>
                 </section>
 
+                <section class="card" aria-labelledby="order-pricing-title">
+                    <h2 id="order-pricing-title" class="card-header"><span><i class="fa-solid fa-calculator text-brand" aria-hidden="true"></i> Ringkasan Harga, Pajak &amp; Pembayaran</span></h2>
+                    <div class="card-body space-y-4">
+                        <p class="text-label text-muted">Isi <strong>Total 1 paket</strong> dan <strong>Qty paket</strong> bila pesanan menggunakan harga paket. Kosongkan bila memakai harga per item.</p>
+                        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                            <x-money-input id="order-package-price" name="package_price" label="Total 1 paket (opsional)" :value="$order?->package_price" :required="false" />
+                            <div class="space-y-1">
+                                <label for="order-package-qty" class="label">Qty paket</label>
+                                <input id="order-package-qty" name="package_qty" type="text" inputmode="decimal" class="input text-right" value="{{ $order?->package_qty ? $fmtQty($order->package_qty) : '' }}" placeholder="1">
+                            </div>
+                            <x-money-input id="order-shipping-cost" name="shipping_cost" label="Ongkir (dibayar cust)" :value="$order && (float) $order->shipping_cost > 0 ? $order->shipping_cost : null" :required="false" />
+                            <div class="space-y-1">
+                                <label for="order-tax-percent" class="label">Tax (%)</label>
+                                <input id="order-tax-percent" name="tax_percent" type="text" inputmode="decimal" class="input text-right" value="{{ $order && (float) $order->tax_percent > 0 ? $fmtQty($order->tax_percent) : '' }}" placeholder="0">
+                            </div>
+                        </div>
+
+                        <div class="grid gap-3 sm:grid-cols-2">
+                            <div class="space-y-1">
+                                <label for="order-payment-preset" class="label">Cara pembayaran</label>
+                                <select id="order-payment-preset" class="input" data-payment-preset>
+                                    <option value="">Pilih cara pembayaran</option>
+                                    @foreach ($paymentPresets as $preset)
+                                        <option value="{{ $preset }}" @selected($currentPayment === $preset)>{{ $preset }}</option>
+                                    @endforeach
+                                    <option value="__other__" @selected($isCustomPayment)>Other (input manual)</option>
+                                </select>
+                            </div>
+                            <div class="space-y-1" data-payment-custom-wrap @unless ($isCustomPayment) hidden @endunless>
+                                <label for="order-payment-custom" class="label">Cara pembayaran lainnya</label>
+                                <input id="order-payment-custom" class="input" placeholder="Mis. DP 30%, TOP 14, Termin 3x" value="{{ $isCustomPayment ? $currentPayment : '' }}" data-payment-custom>
+                            </div>
+                            <input type="hidden" name="payment_terms" value="{{ $currentPayment }}" data-payment-value>
+                        </div>
+
+                        <div class="summary-rows" aria-live="polite">
+                            <p><span>Nilai barang</span><span class="tabular-nums" data-order-goods>Rp0</span></p>
+                            <p><span>Ongkir</span><span class="tabular-nums" data-order-shipping>Rp0</span></p>
+                            <p><span>Subtotal</span><span class="tabular-nums" data-order-subtotal>Rp0</span></p>
+                            <p><span>Tax</span><span class="tabular-nums" data-order-tax>Rp0</span></p>
+                            <p class="font-semibold"><span>Grand Total</span><span class="tabular-nums" data-order-grand>Rp0</span></p>
+                        </div>
+                    </div>
+                </section>
+
                 <div class="form-bar">
-                    <p class="form-bar-total"><span class="text-label text-muted">Total</span> <span class="tabular-nums" data-order-total>Rp0</span></p>
+                    <p class="form-bar-total"><span class="text-label text-muted">Grand Total</span> <span class="tabular-nums" data-order-total>Rp0</span></p>
                     <div class="form-bar-actions">
                         @if ($order)
                             <button type="button" class="btn btn-secondary" data-order-edit-cancel>Batal</button>
@@ -391,12 +561,31 @@
                 <div data-upload-label hidden>
                     <x-form-field name="label" label="Nama dokumen" placeholder="Mis. Surat jalan, Berita acara" :required="true" />
                 </div>
-                <x-file-dropzone label="File" :camera="false" :max-mb="\App\Models\Setting::uploadLimitMb()" />
+                <x-file-dropzone name="files" label="File (bisa pilih beberapa gambar/file sekaligus)" :multiple="true" :camera="false" :max-mb="\App\Models\Setting::uploadLimitMb()" />
             </form>
             <x-slot:footer>
                 <button type="button" class="btn btn-secondary" data-modal-close>Batal</button>
                 <button type="submit" form="order-upload-form" class="btn btn-primary"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i> <span data-label>Unggah</span></button>
             </x-slot:footer>
+        </x-modal>
+    @endif
+
+    @if ($order && $canManageDeliveries)
+        <x-modal id="delivery-modal" title="Detail pengiriman" size="md">
+            <form id="delivery-form" method="POST" action="{{ route('orders.deliveries.store', $order) }}" class="space-y-3" data-dirty-guard novalidate>
+                <x-form-field id="delivery-courier" name="courier_name" label="Nama kurir" placeholder="Mis. Lalamove, JNE, Deliveree, Kurir Internal" :required="true" />
+                <x-form-field id="delivery-tracking" name="tracking_number" label="Resi / Tracking link" placeholder="Nomor resi atau tautan pelacakan" />
+                <x-form-field id="delivery-date" name="shipped_date" label="Tanggal kirim" type="date" :value="today()->toDateString()" />
+                @if ($canSeeAmounts)
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <x-money-input id="delivery-cust-cost" name="customer_shipping_cost" label="Biaya ongkir (dibayar cust)" :required="false" />
+                        <x-money-input id="delivery-actual-cost" name="actual_shipping_cost" label="Nominal asli ongkir" :required="false" />
+                    </div>
+                @endif
+                <x-form-field id="delivery-notes" name="notes" label="Catatan pengiriman" type="textarea" />
+                <x-file-dropzone name="files" label="Bukti pengiriman (bisa beberapa file)" :multiple="true" :camera="false" :max-mb="\App\Models\Setting::uploadLimitMb()" />
+                <button type="submit" class="btn btn-primary w-full"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> <span data-label>Simpan pengiriman</span></button>
+            </form>
         </x-modal>
     @endif
 

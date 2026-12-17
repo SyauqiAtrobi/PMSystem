@@ -38,11 +38,17 @@ abstract class TestCase extends BaseTestCase
     {
         $user = User::factory()->role($role)->create();
 
+        if ($revoke !== []) {
+            $user->role->permissions()->whereIn('permission', array_map(fn (Permission $p) => $p->value, $revoke))->delete();
+        }
+
         foreach ([...Permission::defaultsFor($role), ...$grant] as $permission) {
             if (! in_array($permission, $revoke, true)) {
                 $user->role->permissions()->firstOrCreate(['permission' => $permission->value]);
             }
         }
+
+        $user->role->unsetRelation('permissions');
 
         return $user;
     }

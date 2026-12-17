@@ -68,7 +68,7 @@ class ReturnLossAcceptanceTest extends ScenarioTestCase
         $this->assertLot($lot, 7, 0);
         $this->assertSame(1, StockLot::query()->count());
         $this->assertEquals(60000, $lot->unit_cost);
-        $this->assertSame(3, $item->fresh()->remainingQty());
+        $this->assertEquals(3.0, $item->fresh()->remainingQty());
         $this->assertEquals(600000, $this->cash()['expense']);
         $this->assertDatabaseCount('loss_records', 0);
     }
@@ -79,7 +79,7 @@ class ReturnLossAcceptanceTest extends ScenarioTestCase
         $this->customerReturn($order, 10, 'layak_stok')->assertCreated();
 
         $this->assertMetrics([
-            'revenue' => 9000000, 'hpp' => 5400000, 'gross_profit' => 3600000, 'margin' => 40, 'inventory_value' => 900000,
+            'revenue' => 9000000, 'hpp' => 5400000, 'gross_profit' => 2700000, 'margin' => 30, 'inventory_value' => 900000,
         ]);
         $this->assertLot(StockLot::query()->sole(), 15, 0);
         $this->assertSame('retur', $order->fresh()->status->value);
@@ -91,7 +91,7 @@ class ReturnLossAcceptanceTest extends ScenarioTestCase
         $return = $this->findReturn($this->customerReturn($order, 10, 'rusak'));
 
         $this->assertLot(StockLot::query()->sole(), 5, 0);
-        $this->assertMetrics(['revenue' => 9000000, 'hpp' => 5400000, 'losses' => 600000, 'project_result' => 3000000]);
+        $this->assertMetrics(['revenue' => 9000000, 'hpp' => 5400000, 'losses' => 600000, 'project_result' => 2100000]);
         $this->assertBooksBalance();
 
         $this->send('PATCH', route('returns.cancel', $return), ['reason' => 'Salah catat'])->assertOk();
@@ -135,7 +135,7 @@ class ReturnLossAcceptanceTest extends ScenarioTestCase
         $this->receive($item, 5)->assertCreated();
 
         $return = $this->findReturn($this->supplierReturn($item, 5, ['is_undelivered' => true]));
-        $this->assertSame(0, $item->fresh()->remainingQty());
+        $this->assertEquals(0.0, $item->fresh()->remainingQty());
         $this->assertLot($item->fresh()->lot, 5, 0);
         $this->assertBooksBalance();
 
@@ -287,8 +287,8 @@ class ReturnLossAcceptanceTest extends ScenarioTestCase
 
         $allocation = $replace(4)->assertCreated()->json('data.id');
         $this->assertLot($lot, 1, 0);
-        $this->assertMetrics(['revenue' => 10000000, 'hpp' => 6000000, 'losses' => 240000, 'project_result' => 3760000]);
-        $this->assertSame(100, $order->items->first()->allocatedQty());
+        $this->assertMetrics(['revenue' => 10000000, 'hpp' => 6000000, 'losses' => 240000, 'project_result' => 3460000]);
+        $this->assertEquals(100.0, $order->items->first()->allocatedQty());
 
         $this->send('PATCH', route('returns.close', $return))->assertOk();
         $this->assertSame('selesai', $order->fresh()->status->value);

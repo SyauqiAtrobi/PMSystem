@@ -17,7 +17,22 @@ function userTable() {
                 render: (row) => `<span class="ship-name"><span class="user-avatar" aria-hidden="true">${escapeHtml(initials(row.name))}</span><strong class="min-w-0 break-words">${escapeHtml(row.name)}</strong></span>`,
             },
             { label: 'Username', render: (row) => (row.username ? `<span class="code-chip">${escapeHtml(row.username)}</span>` : '-') },
-            { label: 'Email', render: (row) => `<span class="break-all">${escapeHtml(row.email)}</span>` },
+            {
+                label: 'Kontak (WA & Telegram)',
+                render: (row) => {
+                    const parts = [];
+                    if (row.phone) {
+                        parts.push(`<span class="inline-flex items-center gap-1"><i class="fa-brands fa-whatsapp text-success" aria-hidden="true"></i>${escapeHtml(row.phone)}</span>`);
+                    }
+                    if (row.telegram_username) {
+                        parts.push(`<span class="inline-flex items-center gap-1"><i class="fa-brands fa-telegram text-brand" aria-hidden="true"></i>@${escapeHtml(row.telegram_username)}</span>`);
+                    }
+                    if (row.email) {
+                        parts.push(`<span class="text-label text-muted break-all">${escapeHtml(row.email)}</span>`);
+                    }
+                    return parts.length > 0 ? `<span class="flex flex-col gap-0.5">${parts.join('')}</span>` : '<span class="text-muted">-</span>';
+                },
+            },
             { label: 'Peran', render: (row) => `<span class="badge badge-info"><i class="fa-solid fa-user-tag" aria-hidden="true"></i> ${escapeHtml(row.role_label)}</span>` },
             {
                 label: 'Status',
@@ -58,7 +73,14 @@ function userTable() {
         form.elements.password.disabled = Boolean(user);
 
         if (user) {
-            fillForm(form, { name: user.name, username: user.username, email: user.email, phone: user.phone, role_id: user.role_id });
+            fillForm(form, {
+                name: user.name,
+                username: user.username,
+                email: user.email ?? '',
+                phone: user.phone ?? '',
+                telegram_username: user.telegram_username ? `@${user.telegram_username}` : '',
+                role_id: user.role_id,
+            });
         }
 
         openModal('user-modal', trigger);

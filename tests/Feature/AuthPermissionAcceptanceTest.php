@@ -138,7 +138,7 @@ class AuthPermissionAcceptanceTest extends ScenarioTestCase
             $this->getJson($url)->assertForbidden()->assertJsonPath('data', []);
         }
 
-        $this->actingAs($this->userWithRole(RoleName::Admin, grant: [Permission::FinanceView]));
+        $this->actingAs($this->userWithRole(RoleName::Admin, grant: [Permission::FinanceView, Permission::AmountsView]));
         $this->getJson(route('financial-reports.data'))->assertOk();
         $this->getJson(route('project-reports.data'))->assertForbidden();
     }

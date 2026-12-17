@@ -120,9 +120,9 @@
 
         <section data-tab-panel="pengeluaran" class="space-y-4" hidden>
             @if ($canExpenses)
-                <x-data-table id="project-expenses" :url="route('expenses.data')" search-placeholder="Cari kode atau keterangan"
+                <x-data-table id="project-expenses" :url="route('expenses.data')" search-placeholder="Cari kode, barang, keterangan, atau nominal"
                     :columns="array_values(array_filter([
-                        ['label' => 'Kode', 'key' => 'code'], ['label' => 'Tanggal', 'key' => 'expense_date'], 'Keterangan', 'Rincian',
+                        ['label' => 'Kode', 'key' => 'code'], ['label' => 'Tanggal', 'key' => 'expense_date'], 'Nama Item', 'Keterangan', 'Rincian',
                         $canSeeAmounts ? ['label' => 'Biaya langsung', 'align' => 'right'] : null,
                         $canSeeAmounts ? ['label' => 'Nominal', 'key' => 'amount', 'align' => 'right'] : null,
                     ]))" empty="Belum ada pengeluaran.">
@@ -142,10 +142,16 @@
 
         <section data-tab-panel="kedatangan" class="space-y-4" hidden>
             @if ($canReceipts)
-                <x-data-table id="project-shipments" :url="route('shipments.data')" search-placeholder="Cari barang atau nota"
+                <x-data-table id="project-shipments" :url="route('shipments.data')" search-placeholder="Cari barang"
+                    :selectable="true"
                     :columns="[
-            ['label' => 'Barang', 'key' => 'name'], 'Nota', 'Penerimaan', 'Status', 'Aksi',
+            ['label' => 'Barang', 'key' => 'name'], 'Penerimaan', 'Status', 'Aksi',
         ]" empty="Belum ada barang yang dibeli dengan rincian.">
+                    <x-slot:bulk>
+                        <button type="button" class="btn btn-primary btn-sm" data-shipment-bulk-receive>
+                            <i class="fa-solid fa-check-double" aria-hidden="true"></i> Terima semua sisa terpilih
+                        </button>
+                    </x-slot:bulk>
                     <x-slot:filters>
                         <select data-filter="pending" class="input filter" aria-label="Filter kelengkapan">
                 <option value="">Semua barang</option>
@@ -153,7 +159,7 @@
             </select>
                     </x-slot:filters>
                 </x-data-table>
-                <x-receipt-modal />
+                <x-receipt-modal :can-return="$canReturns" />
             @else
                 <p class="text-muted">Anda tidak memiliki izin mencatat kedatangan.</p>
             @endif

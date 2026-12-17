@@ -11,13 +11,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
-#[Fillable(['expense_id', 'order_item_id', 'name', 'unit', 'qty', 'unit_price'])]
+#[Fillable(['expense_id', 'project_id', 'order_item_id', 'name', 'unit', 'qty', 'unit_price'])]
 class ExpenseItem extends Model
 {
     protected function casts(): array
     {
         return [
-            'qty' => 'integer',
+            'qty' => 'float',
             'unit_price' => 'decimal:2',
         ];
     }
@@ -28,6 +28,24 @@ class ExpenseItem extends Model
     public function expense(): BelongsTo
     {
         return $this->belongsTo(Expense::class);
+    }
+
+    /**
+     * @return BelongsTo<Project, $this>
+     */
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
+    }
+
+    public function resolvedProjectId(): ?int
+    {
+        return $this->project_id ?? $this->expense?->project_id;
+    }
+
+    public function resolvedProject(): ?Project
+    {
+        return $this->project ?? $this->expense?->project;
     }
 
     /**
@@ -57,9 +75,9 @@ class ExpenseItem extends Model
     /**
      * Kedatangan pembelian saja; barang pengganti retur tidak mengurangi sisa kedatangan.
      */
-    public function receivedQty(): int
+    public function receivedQty(): float
     {
-        return (int) $this->receipts()->whereNull('voided_at')->whereNull('return_id')->sum('qty');
+        return round((float) $this->receipts()->whereNull('voided_at')->whereNull('return_id')->sum('qty'), 3);
     }
 
     /**
@@ -74,9 +92,9 @@ class ExpenseItem extends Model
             ->where('status', '!=', ReturnStatus::Dibatalkan->value);
     }
 
-    public function undeliveredQty(): int
+    public function undeliveredQty(): float
     {
-        return (int) $this->undeliveredReturns()->sum('qty');
+        return round((float) $this->undeliveredReturns()->sum('qty'), 3);
     }
 
     /**
@@ -93,14 +111,14 @@ class ExpenseItem extends Model
                 'expense_items.qty > (select coalesce(sum(gr.qty), 0) from goods_receipts gr
                     where gr.expense_item_id = expense_items.id and gr.voided_at is null and gr.return_id is null)
                 + (select coalesce(sum(r.qty), 0) from returns r
-                    where r.expense_item_id = expense_items.id and r.is_undelivered = 1 and r.status != ?)',
+                    where r.expense_item_id = expense_items.id and r.is_undelivered = 1 and r.status != ?) + 0.0001',
                 [ReturnStatus::Dibatalkan->value],
             );
     }
 
-    public function remainingQty(): int
+    public function remainingQty(): float
     {
-        return max(0, $this->qty - $this->receivedQty() - $this->undeliveredQty());
+        return max(0.0, round((float) $this->qty - $this->receivedQty() - $this->undeliveredQty(), 3));
     }
 
     /**

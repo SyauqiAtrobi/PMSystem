@@ -18,7 +18,7 @@ class StockMovement extends Model
     {
         return [
             'type' => MovementType::class,
-            'qty' => 'integer',
+            'qty' => 'float',
             'unit_cost' => 'decimal:2',
             'occurred_on' => 'date',
         ];

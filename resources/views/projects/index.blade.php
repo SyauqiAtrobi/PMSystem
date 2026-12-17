@@ -8,8 +8,15 @@
 
 @section('content')
     <x-data-table id="projects-table" :url="route('projects.data')" search-placeholder="Cari kode atau nama"
+        :selectable="$canManage"
         :columns="['Kode', 'Nama', 'PIC', 'Target', 'Status', 'Progres', ...($canManage ? ['Aksi'] : [])]" empty="Belum ada proyek.">
         @if ($canManage)
+            <x-slot:bulk>
+                <button type="button" class="btn btn-secondary btn-sm" data-project-bulk="berjalan"><i class="fa-solid fa-play" aria-hidden="true"></i> Tandai Berjalan</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-project-bulk="archive"><i class="fa-solid fa-box-archive" aria-hidden="true"></i> Arsipkan</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-project-bulk="unarchive"><i class="fa-solid fa-box-open" aria-hidden="true"></i> Aktifkan</button>
+                <button type="button" class="btn btn-outline-danger btn-sm" data-project-bulk="delete"><i class="fa-solid fa-trash-can" aria-hidden="true"></i> Hapus</button>
+            </x-slot:bulk>
             <x-slot:actions>
                 <button type="button" class="btn btn-primary" data-project-create>
                     <i class="fa-solid fa-plus" aria-hidden="true"></i> Proyek

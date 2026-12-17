@@ -8,6 +8,7 @@
         ['label' => 'Kode', 'key' => 'code'],
         ['label' => 'Tanggal', 'key' => 'expense_date'],
         'Proyek',
+        'Nama Item',
         'Keterangan',
         'Rincian',
         $canSeeAmounts ? ['label' => 'Biaya langsung', 'align' => 'right'] : null,
@@ -24,7 +25,7 @@
         </div>
     @endif
 
-    <x-data-table id="expenses-table" :url="route('expenses.data')" search-placeholder="Cari kode atau keterangan"
+    <x-data-table id="expenses-table" :url="route('expenses.data')" search-placeholder="Cari kode, barang, keterangan, atau nominal"
         :columns="$columns" empty="Belum ada pengeluaran.">
         <x-slot:actions>
             @if ($canSeeAmounts)
@@ -36,8 +37,15 @@
         <x-slot:filters>
             <select data-filter="project_id" class="input filter" aria-label="Filter proyek">
                 <option value="">Semua proyek</option>
+                <option value="general">Tanpa proyek (Stok / R&amp;D / Kantor)</option>
                 @foreach ($projects as $project)
                     <option value="{{ $project->id }}">{{ $project->code }} · {{ $project->name }}</option>
+                @endforeach
+            </select>
+            <select data-filter="category" class="input filter" aria-label="Filter kategori">
+                <option value="">Semua kategori</option>
+                @foreach ($categories as $cat)
+                    <option value="{{ $cat->value }}">{{ $cat->label() }}</option>
                 @endforeach
             </select>
             <input type="date" data-filter="from" class="input filter" aria-label="Dari tanggal">

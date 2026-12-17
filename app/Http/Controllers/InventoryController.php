@@ -22,6 +22,7 @@ use App\Models\StockReturn;
 use App\Models\User;
 use App\Services\StockService;
 use App\Support\ApiResponse;
+use App\Support\Qty;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\JsonResponse;
@@ -76,7 +77,15 @@ class InventoryController extends Controller
         }
 
         if ($search = trim((string) $request->query('search'))) {
-            $query->where('name', 'like', "%{$search}%");
+            $query->where(function ($builder) use ($search) {
+                $builder->where('name', 'like', "%{$search}%")
+                    ->orWhere('sku', 'like', "%{$search}%")
+                    ->orWhere('category', 'like', "%{$search}%");
+            });
+        }
+
+        if ($category = trim((string) $request->query('category'))) {
+            $query->where('category', $category);
         }
 
         if ($request->query('available') === '1') {
@@ -86,13 +95,13 @@ class InventoryController extends Controller
         $totals = (clone $query)->selectRaw('count(*) as lots, coalesce(sum(qty_on_hand - qty_reserved), 0) as available, coalesce(sum(qty_on_hand * unit_cost), 0) as value')->toBase()->first();
         $summary = $this->hideAmounts($this->canSeeAmounts($request), [
             'lots' => (int) $totals->lots,
-            'available' => (int) $totals->available,
+            'available' => round((float) $totals->available, 3),
             'value' => round((float) $totals->value, 2),
         ], ['value']);
 
         // Tanpa pilihan urutan: nama, lalu lot terlama dulu (BR-16).
         $query = $request->filled('sort')
-            ? $this->sortList($query, ['name', 'qty_on_hand', 'qty_reserved'])
+            ? $this->sortList($query, ['name', 'sku', 'category', 'qty_on_hand', 'qty_reserved'])
             : $query->orderBy('name')->orderBy('id');
         $paginator = $query->paginate($perPage);
 
@@ -103,17 +112,20 @@ class InventoryController extends Controller
         return $this->listResponse($paginator, fn (StockLot $lot) => $this->hideAmounts($canSeeAmounts, [
             'id' => $lot->id,
             'name' => $lot->name,
+            'sku' => $lot->sku,
+            'category' => $lot->category,
+            'notes' => $lot->notes,
             'unit' => $lot->unit,
             'project' => $lot->project?->name,
             'project_id' => $lot->project_id,
             'origin_project' => $lot->originProject?->name,
             'unit_cost' => (float) $lot->unit_cost,
-            'qty_on_hand' => $lot->qty_on_hand,
-            'qty_reserved' => $lot->qty_reserved,
+            'qty_on_hand' => (float) $lot->qty_on_hand,
+            'qty_reserved' => (float) $lot->qty_reserved,
             'available' => $lot->available(),
-            'can_transfer' => $canManage && $lot->project !== null && ! $lot->project->isLocked() && $lot->available() > 0,
+            'can_transfer' => $canManage && $lot->project !== null && ! $lot->project->isLocked() && $lot->available() > 0.0001,
             'can_adjust' => $canAdjust && ! $lot->project?->isLocked(),
-            'value' => round($lot->qty_on_hand * (float) $lot->unit_cost, 2),
+            'value' => round((float) $lot->qty_on_hand * (float) $lot->unit_cost, 2),
             'url' => route('inventory.index', ['tab' => 'movements', 'stock_lot_id' => $lot->id]),
         ], ['unit_cost', 'value']), ['summary' => $summary]);
     }
@@ -233,7 +245,7 @@ class InventoryController extends Controller
 
         $lot = StockLot::query()->findOrFail($data['stock_lot_id']);
 
-        $general = $this->stock->transferToGeneral($lot, (int) $data['qty'], $request->user(), $data['reason'] ?? null);
+        $general = $this->stock->transferToGeneral($lot, (float) $data['qty'], $request->user(), $data['reason'] ?? null);
 
         return ApiResponse::success('Stok dipindahkan ke stok umum.', [
             'lot_id' => $general->id,
@@ -248,7 +260,7 @@ class InventoryController extends Controller
 
         $qty = $this->stock->transferAllToGeneral($project, $request->user());
 
-        return ApiResponse::success("{$qty} unit dipindahkan ke stok umum.", ['qty' => $qty], 201);
+        return ApiResponse::success(Qty::format($qty).' unit dipindahkan ke stok umum.', ['qty' => $qty], 201);
     }
 
     public function manual(StockManualRequest $request): JsonResponse
@@ -259,10 +271,12 @@ class InventoryController extends Controller
             $data['project_id'] ?? null,
             $data['name'],
             $data['unit'],
-            (int) $data['qty'],
-            (float) $data['unit_cost'],
+            (float) $data['qty'],
+            (float) ($data['unit_cost'] ?? 0),
             $request->user(),
-            $data['reason'],
+            $data['notes'] ?? $data['reason'] ?? null,
+            $data['sku'] ?? null,
+            $data['category'] ?? null,
         );
 
         return ApiResponse::success('Stok manual ditambahkan.', ['id' => $lot->id], 201);
@@ -274,7 +288,7 @@ class InventoryController extends Controller
 
         $lot = StockLot::query()->findOrFail($data['stock_lot_id']);
 
-        $loss = $this->stock->adjust($lot, (int) $data['delta'], $data['reason'], $request->user());
+        $loss = $this->stock->adjust($lot, (float) $data['delta'], $data['reason'], $request->user());
 
         return ApiResponse::success('Stok disesuaikan.', [
             'loss_id' => $loss?->id,
@@ -300,8 +314,8 @@ class InventoryController extends Controller
 
         $lot = StockLot::query()->findOrFail($data['stock_lot_id']);
         $allocation = $return === null
-            ? $this->stock->allocate($item, $lot, (int) $data['qty'], $request->user())
-            : $this->stock->issueReplacement($return, $lot, (int) $data['qty'], $request->user());
+            ? $this->stock->allocate($item, $lot, (float) $data['qty'], $request->user())
+            : $this->stock->issueReplacement($return, $lot, (float) $data['qty'], $request->user());
 
         return ApiResponse::success($return === null ? 'Stok dialokasikan.' : 'Barang pengganti dikeluarkan.', [
             'id' => $allocation->id,

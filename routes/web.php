@@ -31,6 +31,7 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/dashboard/data', [DashboardController::class, 'data'])->name('dashboard.data');
+    Route::get('/dashboard/board', [DashboardController::class, 'board'])->name('dashboard.board');
 
     Route::get('/profile', [ProfileController::class, 'index'])->name('profile.index');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
@@ -49,6 +50,7 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     Route::get('/projects', [ProjectController::class, 'index'])->name('projects.index');
     Route::get('/projects/data', [ProjectController::class, 'data'])->name('projects.data');
+    Route::post('/projects/bulk', [ProjectController::class, 'bulk'])->name('projects.bulk');
     Route::post('/projects', [ProjectController::class, 'store'])->name('projects.store');
     Route::get('/projects/{project}', [ProjectController::class, 'show'])->name('projects.show');
     Route::get('/projects/{project}/edit', [ProjectController::class, 'editData'])->name('projects.edit');
@@ -68,12 +70,19 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
     Route::get('/orders/data', [OrderController::class, 'data'])->name('orders.data');
+    Route::post('/orders/bulk', [OrderController::class, 'bulk'])->name('orders.bulk');
+    Route::get('/orders/print/labels', [OrderController::class, 'printLabels'])->name('orders.print.labels');
     Route::post('/orders', [OrderController::class, 'store'])->name('orders.store');
     Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
+    Route::get('/orders/{order}/print/spk', [OrderController::class, 'printSpk'])->name('orders.print.spk');
+    Route::get('/orders/{order}/print/label', [OrderController::class, 'printLabel'])->name('orders.print.label');
     Route::put('/orders/{order}', [OrderController::class, 'update'])->name('orders.update');
     Route::patch('/orders/{order}/status', [OrderController::class, 'status'])->name('orders.status');
     Route::patch('/order-items/{item}/check', [OrderController::class, 'check'])->name('order-items.check');
     Route::post('/orders/{order}/attachments', [OrderController::class, 'attach'])->name('orders.attachments.store');
+    Route::post('/orders/{order}/deliveries', [OrderController::class, 'storeDelivery'])->name('orders.deliveries.store');
+    Route::put('/orders/{order}/deliveries/{delivery}', [OrderController::class, 'updateDelivery'])->name('orders.deliveries.update');
+    Route::delete('/orders/{order}/deliveries/{delivery}', [OrderController::class, 'destroyDelivery'])->name('orders.deliveries.destroy');
     Route::post('/orders/{order}/complete', [OrderController::class, 'complete'])->name('orders.complete');
     Route::post('/orders/{order}/reopen', [OrderController::class, 'reopen'])->name('orders.reopen');
     Route::post('/orders/{order}/cancel', [OrderController::class, 'cancel'])->name('orders.cancel');
@@ -91,8 +100,10 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     Route::get('/shipments', [ShipmentController::class, 'index'])->name('shipments.index');
     Route::get('/shipments/data', [ShipmentController::class, 'data'])->name('shipments.data');
+    Route::post('/shipments/bulk-receive', [ShipmentController::class, 'bulkReceive'])->name('shipments.bulk-receive');
     Route::get('/expense-items/{item}/receipts', [ShipmentController::class, 'history'])->name('shipments.history');
     Route::post('/goods-receipts', [ShipmentController::class, 'store'])->name('goods-receipts.store');
+    Route::put('/goods-receipts/{receipt}', [ShipmentController::class, 'update'])->name('goods-receipts.update');
     Route::patch('/goods-receipts/{receipt}/void', [ShipmentController::class, 'void'])->name('goods-receipts.void');
 
     Route::get('/returns', [ReturnController::class, 'index'])->name('returns.index');

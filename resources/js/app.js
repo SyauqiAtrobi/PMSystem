@@ -751,12 +751,52 @@ export class DataTable {
         this.info = root.querySelector('[data-datatable-info]');
         this.pages = root.querySelector('[data-datatable-pages]');
         this.perPage = root.querySelector('[data-datatable-per-page]');
+        this.selectable = root.dataset.selectable === 'true';
+        this.selectAll = root.querySelector('[data-select-all]');
+        this.bulkBar = root.querySelector('[data-bulk-bar]');
+        this.bulkCount = root.querySelector('[data-bulk-count]');
+        this.selected = new Set();
         this.controller = null;
         this.state = { page: 1, per_page: 25, search: '' };
 
         this.restore();
         this.bind();
         this.load();
+    }
+
+    getSelectedIds() {
+        return [...this.selected];
+    }
+
+    clearSelection() {
+        this.selected.clear();
+        this.syncSelectionUi();
+    }
+
+    syncSelectionUi() {
+        if (!this.selectable) {
+            return;
+        }
+
+        const boxes = [...this.body.querySelectorAll('[data-row-select]')];
+        boxes.forEach((box) => {
+            box.checked = this.selected.has(Number(box.value));
+        });
+
+        if (this.selectAll) {
+            const total = boxes.length;
+            const checked = boxes.filter((box) => box.checked).length;
+            this.selectAll.checked = total > 0 && checked === total;
+            this.selectAll.indeterminate = checked > 0 && checked < total;
+        }
+
+        if (this.bulkBar) {
+            this.bulkBar.hidden = this.selected.size === 0;
+        }
+
+        if (this.bulkCount) {
+            this.bulkCount.textContent = String(this.selected.size);
+        }
     }
 
     /**
@@ -898,6 +938,37 @@ export class DataTable {
         this.root.querySelectorAll('[data-refresh]').forEach((button) => {
             button.addEventListener('click', () => this.load());
         });
+
+        if (this.selectable) {
+            this.selectAll?.addEventListener('change', () => {
+                const boxes = [...this.body.querySelectorAll('[data-row-select]')];
+                boxes.forEach((box) => {
+                    const id = Number(box.value);
+                    if (this.selectAll.checked) {
+                        this.selected.add(id);
+                    } else {
+                        this.selected.delete(id);
+                    }
+                });
+                this.syncSelectionUi();
+            });
+
+            this.body.addEventListener('change', (event) => {
+                const box = event.target.closest('[data-row-select]');
+                if (!box) {
+                    return;
+                }
+                const id = Number(box.value);
+                if (box.checked) {
+                    this.selected.add(id);
+                } else {
+                    this.selected.delete(id);
+                }
+                this.syncSelectionUi();
+            });
+
+            this.root.querySelector('[data-bulk-clear]')?.addEventListener('click', () => this.clearSelection());
+        }
     }
 
     markSort() {
@@ -977,12 +1048,17 @@ export class DataTable {
     }
 
     render(items, meta) {
+        const colSpan = this.config.columns.length + (this.selectable ? 1 : 0);
+
         if (items.length === 0) {
-            this.body.innerHTML = `<tr class="table-data-empty"><td colspan="${this.config.columns.length}">${escapeHtml(this.root.dataset.empty ?? 'Belum ada data.')}</td></tr>`;
+            this.body.innerHTML = `<tr class="table-data-empty"><td colspan="${colSpan}">${escapeHtml(this.root.dataset.empty ?? 'Belum ada data.')}</td></tr>`;
         } else {
             this.body.innerHTML = items
                 .map((row) => {
-                    const cells = this.config.columns
+                    const selectCell = this.selectable
+                        ? `<td class="w-10 !pr-0" data-label="Pilih"><input type="checkbox" class="size-4 cursor-pointer" data-row-select value="${escapeHtml(String(row.id))}" ${this.selected.has(Number(row.id)) ? 'checked' : ''} aria-label="Pilih baris"></td>`
+                        : '';
+                    const cells = selectCell + this.config.columns
                         .map((column) => {
                             const value = column.render ? column.render(row) : escapeHtml(row[column.key] ?? '-');
                             return `<td class="${column.align === 'right' ? 'num' : ''}" data-label="${escapeHtml(column.label)}">${value}</td>`;
@@ -1003,6 +1079,7 @@ export class DataTable {
 
         this.info.textContent = `${formatNumber(to)} / ${formatNumber(total)} data`;
         this.renderPages(meta);
+        this.syncSelectionUi();
     }
 
     renderPages(meta) {

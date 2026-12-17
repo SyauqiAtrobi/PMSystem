@@ -151,11 +151,11 @@ class ProjectOrderAcceptanceTest extends ScenarioTestCase
         $issueDate = $this->today();
         $this->travelBack();
 
-        $expected = ['revenue' => 10000000, 'hpp' => 6000000, 'gross_profit' => 4000000];
+        $expected = ['revenue' => 10000000, 'hpp' => 6000000, 'gross_profit' => 3700000];
 
         foreach ([1, 2] as $round) {
             $this->send('POST', route('orders.reopen', $order), ['reason' => 'Koreksi'])->assertOk();
-            $this->assertMetrics(['revenue' => 0, 'hpp' => 0]);
+            $this->assertMetrics(['revenue' => 10000000, 'hpp' => 0]);
             $this->assertBooksBalance();
 
             if ($round === 1) {
@@ -191,7 +191,7 @@ class ProjectOrderAcceptanceTest extends ScenarioTestCase
         ]))->assertOk();
 
         $this->assertLot($lot, 100, 90);
-        $this->assertSame(90, $item->fresh()->allocatedQty());
+        $this->assertEquals(90.0, $item->fresh()->allocatedQty());
     }
 
     public function test_ac_order_007_used_order_or_invoice_code_is_rejected(): void

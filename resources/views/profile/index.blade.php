@@ -18,7 +18,7 @@
                     </div>
                     <div>
                         <dt class="label">Email</dt>
-                        <dd class="break-all">{{ $user->email }}</dd>
+                        <dd class="break-all">{{ $user->email ?: '-' }}</dd>
                     </div>
                     <div>
                         <dt class="label">Peran</dt>
@@ -27,7 +27,8 @@
                 </dl>
                 <p class="text-label text-muted">Username, email, dan peran hanya dapat diubah oleh pengelola pengguna.</p>
                 <x-form-field name="name" label="Nama lengkap" :value="$user->name" :required="true" />
-                <x-phone-input name="phone" label="Telepon" :value="$user->phone" />
+                <x-phone-input name="phone" label="Nomor WhatsApp" :value="$user->phone" />
+                <x-form-field name="telegram_username" label="Akun Telegram" :value="$user->telegram_username ? '@'.$user->telegram_username : ''" placeholder="@username_tele" />
             </div>
             <div class="card-footer">
                 <button type="submit" class="btn btn-primary"><span data-label>Simpan profil</span></button>

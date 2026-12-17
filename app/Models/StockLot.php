@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
-    'expense_item_id', 'source_lot_id', 'origin_project_id', 'project_id', 'name', 'unit',
+    'expense_item_id', 'source_lot_id', 'origin_project_id', 'project_id', 'name', 'sku', 'category', 'unit', 'notes',
     'unit_cost', 'qty_on_hand', 'qty_reserved', 'created_by',
 ])]
 class StockLot extends Model
@@ -19,8 +19,8 @@ class StockLot extends Model
     {
         return [
             'unit_cost' => 'decimal:2',
-            'qty_on_hand' => 'integer',
-            'qty_reserved' => 'integer',
+            'qty_on_hand' => 'float',
+            'qty_reserved' => 'float',
         ];
     }
 
@@ -101,9 +101,9 @@ class StockLot extends Model
         return $this->project === null || $this->project->isVisibleTo($user);
     }
 
-    public function available(): int
+    public function available(): float
     {
-        return $this->qty_on_hand - $this->qty_reserved;
+        return round((float) $this->qty_on_hand - (float) $this->qty_reserved, 3);
     }
 
     public function isGeneralStock(): bool

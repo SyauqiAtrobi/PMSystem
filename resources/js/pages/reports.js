@@ -19,9 +19,12 @@ export function initProjectReports() {
         rowHref: (row) => appUrl(`/projects/${row.id}?tab=profit${period()}`),
         onLoad: ({ summary }) => {
             document.querySelectorAll('#profit-summary [data-summary]').forEach((node) => {
-                node.textContent = formatRupiah(summary[node.dataset.summary]);
+                node.textContent = formatRupiah(summary[node.dataset.summary] ?? 0);
             });
-            document.querySelector('[data-summary-margin]').textContent = `Margin ${formatMargin(summary.margin)}`;
+            const marginNode = document.querySelector('[data-summary-margin]');
+            if (marginNode) {
+                marginNode.textContent = `Margin ${formatMargin(summary.margin)}`;
+            }
         },
         columns: [
             {
@@ -30,16 +33,22 @@ export function initProjectReports() {
                     <span class="block text-label text-muted"><span class="code-chip">${escapeHtml(row.code)}</span> ${escapeHtml(row.pic ?? '-')}</span></div>`,
             },
             { label: 'Status', render: (row) => `<span class="badge badge-${row.status_badge}">${escapeHtml(row.status_label)}</span>` },
-            amount('Pendapatan', 'revenue'),
-            amount('HPP', 'hpp'),
+            amount('Nilai Barang', 'goods_revenue'),
+            amount('Ongkir', 'shipping_revenue'),
+            amount('Tax', 'tax_revenue'),
+            amount('Pengeluaran Barang', 'purchase_cost'),
             {
-                label: 'Profit kotor',
+                label: 'Profit Barang',
                 align: 'right',
-                render: (row) => `<div>${signed(row.gross_profit)}<span class="block text-label text-muted">${formatMargin(row.margin)}</span></div>`,
+                render: (row) => `<div>${signed(row.goods_profit)}<span class="block text-label text-muted">${formatMargin(row.margin)}</span></div>`,
             },
-            amount('Biaya langsung', 'direct_cost'),
+            {
+                label: 'Selisih Ongkir',
+                align: 'right',
+                render: (row) => `<div>${signed(row.shipping_profit)}<span class="block text-label text-muted">Kurir: ${formatRupiah(row.client_shipping_actual)}</span></div>`,
+            },
             amount('Kerugian', 'losses'),
-            { label: 'Hasil proyek', align: 'right', render: (row) => signed(row.project_result) },
+            { label: 'Hasil Proyek', align: 'right', render: (row) => signed(row.project_result) },
         ],
     });
 }
@@ -50,14 +59,17 @@ function line(label, value, strong = false) {
     </div>`;
 }
 
-/** Angka yang dapat dibuka; jumlah barisnya sama dengan angkanya (AC-PROFIT-004). */
+/** Angka yang dapat dibuka; jumlah barisnya sama dengan angkanya. */
 function expandable(label, total, rows, valueKey = 'amount') {
-    const visible = rows.filter((row) => Number(row[valueKey]) !== 0);
+    const visible = (rows ?? []).filter((row) => Number(row[valueKey]) !== 0);
     const items = visible.map((row) => {
         const reference = escapeHtml(row.reference ?? row.type_label ?? '-');
         const quantity = row.qty === undefined || row.qty === null
             ? ''
             : ` · ${formatNumber(Math.abs(row.qty))} × ${formatRupiah(row.unit_price ?? row.unit_cost)}`;
+        const breakdown = row.goods_amount !== undefined
+            ? ` (Barang ${formatRupiah(row.goods_amount)}${Number(row.shipping_amount) > 0 ? `, Ongkir ${formatRupiah(row.shipping_amount)}` : ''}${Number(row.tax_amount) > 0 ? `, Tax ${formatRupiah(row.tax_amount)}` : ''})`
+            : '';
 
         return `<li class="flex items-start justify-between gap-3 border-b border-line py-2">
             <span class="min-w-0">
@@ -66,7 +78,8 @@ function expandable(label, total, rows, valueKey = 'amount') {
                     formatDate(row.date),
                     row.type_label,
                     row.name,
-                ].filter(Boolean).map(escapeHtml).join(' · ')}${quantity}</span>
+                    row.tracking_number ? `Resi: ${row.tracking_number}` : null,
+                ].filter(Boolean).map(escapeHtml).join(' · ')}${quantity}${breakdown}</span>
             </span>
             <span class="shrink-0 tabular-nums">${formatRupiah(row[valueKey])}</span>
         </li>`;
@@ -97,16 +110,21 @@ function renderProfit({ metrics, reconciliation }, { financeUrl, period }) {
         : '';
 
     return [
-        metrics.untracked_items > 0
-            ? `<p class="order-alert" data-tone="warning" role="status"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>${formatNumber(metrics.untracked_items)} item pesanan tidak dilacak stoknya, jadi tidak punya HPP. Profit kotor dapat terlihat lebih tinggi.</span></p>`
-            : '',
-        card('Profit proyek', [
-            expandable('Pendapatan', metrics.revenue, details.revenue),
-            expandable('HPP', metrics.hpp, details.hpp),
-            line(`Profit kotor <span class="text-label text-muted">Margin ${formatMargin(metrics.margin)}</span>`, formatRupiah(metrics.gross_profit), true),
-            expandable('Biaya langsung', metrics.direct_cost, details.direct_cost, 'direct'),
-            expandable('Kerugian', metrics.losses, details.losses),
-            line('Hasil proyek', `<span class="${Number(metrics.project_result) < 0 ? 'text-danger' : 'text-success'}">${formatRupiah(metrics.project_result)}</span>`, true),
+        card('Breakdown Pendapatan Proyek', [
+            line('Nilai barang saja', formatRupiah(metrics.goods_revenue)),
+            line('Ongkir saja (di invoice)', formatRupiah(metrics.shipping_revenue)),
+            line('Tax saja', formatRupiah(metrics.tax_revenue)),
+            expandable('Total Pendapatan', metrics.revenue, details.revenue),
+        ].join(''), 'fa-arrow-trend-up'),
+        card('Perhitungan Profit Proyek', [
+            line('Nilai barang', formatRupiah(metrics.goods_revenue)),
+            expandable('Pengeluaran barang (+ ongkir supplier)', metrics.purchase_cost, details.direct_cost, 'direct'),
+            line('Profit barang <span class="text-label text-muted">(Nilai barang − Pengeluaran barang)</span>', `<span class="${Number(metrics.goods_profit) < 0 ? 'text-danger' : 'text-success'}">${formatRupiah(metrics.goods_profit)}</span>`, true),
+            line('Ongkir di invoice', formatRupiah(metrics.shipping_revenue)),
+            expandable('Ongkir aktual kurir ke client (multi pengiriman)', metrics.client_shipping_actual, details.deliveries ?? []),
+            line('Selisih ongkir client <span class="text-label text-muted">(Ongkir invoice − Ongkir aktual kurir)</span>', `<span class="${Number(metrics.shipping_profit) < 0 ? 'text-danger' : 'text-success'}">${formatRupiah(metrics.shipping_profit)}</span>`, true),
+            expandable('Kerugian terverifikasi', metrics.losses, details.losses),
+            line(`Hasil proyek <span class="text-label text-muted">Margin ${formatMargin(metrics.margin)}</span>`, `<span class="${Number(metrics.project_result) < 0 ? 'text-danger' : 'text-success'}">${formatRupiah(metrics.project_result)}</span>`, true),
         ].join(''), 'fa-chart-line'),
         '<div class="grid gap-4 lg:grid-cols-2">',
         card('Arus kas', [
@@ -115,11 +133,9 @@ function renderProfit({ metrics, reconciliation }, { financeUrl, period }) {
             line('Selisih kas', formatRupiah(metrics.cash_difference), true),
             cashLink,
         ].join(''), 'fa-money-bill-transfer'),
-        card('Estimasi dan posisi saat ini', [
-            line('Nilai pesanan', formatRupiah(metrics.order_value)),
-            line('Estimasi pendapatan', formatRupiah(metrics.estimated_revenue)),
-            line('Nilai persediaan', formatRupiah(metrics.inventory_value)),
-            '<p class="mt-2 text-label text-muted">Belum diakui sebagai pendapatan dan tidak mengikuti periode.</p>',
+        card('Stok & HPP (Referensi Gudang)', [
+            expandable('HPP pemakaian stok', metrics.hpp, details.hpp),
+            line('Nilai persediaan proyek', formatRupiah(metrics.inventory_value)),
         ].join(''), 'fa-warehouse'),
         '</div>',
         card('Penelusuran nilai pembelian', `

@@ -10,6 +10,7 @@ use App\Models\Expense;
 use App\Models\FinancialTransaction;
 use App\Models\LossRecord;
 use App\Models\Order;
+use App\Models\OrderDelivery;
 use App\Models\Refund;
 use App\Models\StockReturn;
 use App\Models\User;
@@ -36,7 +37,8 @@ class AttachmentPolicy
 
         return match (true) {
             $parent instanceof Order => $user->hasPermission(Permission::OrdersView) && $parent->project->isVisibleTo($user),
-            $parent instanceof Expense => $user->hasPermission(Permission::ExpensesManage) && $parent->project->isVisibleTo($user),
+            $parent instanceof OrderDelivery => $user->hasPermission(Permission::OrdersView) && $parent->order->project->isVisibleTo($user),
+            $parent instanceof Expense => $user->hasPermission(Permission::ExpensesManage) && ($parent->project === null || $parent->project->isVisibleTo($user)),
             $parent instanceof StockReturn, $parent instanceof Refund, $parent instanceof LossRecord, $parent instanceof FinancialTransaction => $user->can('view', $parent),
             $parent instanceof DailyTask => $user->can('view', $parent),
             default => false,
@@ -50,7 +52,9 @@ class AttachmentPolicy
         return match (true) {
             $parent instanceof Order => ($user->hasPermission(Permission::OrdersManage) || $user->hasPermission(Permission::OrdersProgress))
                 && $parent->project->isVisibleTo($user),
-            $parent instanceof Expense => $user->hasPermission(Permission::ExpensesManage) && $parent->project->isVisibleTo($user),
+            $parent instanceof OrderDelivery => ($user->hasPermission(Permission::OrdersManage) || $user->hasPermission(Permission::OrdersProgress))
+                && $parent->order->project->isVisibleTo($user),
+            $parent instanceof Expense => $user->hasPermission(Permission::ExpensesManage) && ($parent->project === null || $parent->project->isVisibleTo($user)),
             $parent instanceof StockReturn, $parent instanceof Refund => $user->can('manage', $parent),
             $parent instanceof LossRecord => $user->can('attach', $parent),
             $parent instanceof FinancialTransaction => $user->can('update', $parent),

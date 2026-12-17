@@ -17,7 +17,7 @@ class OrderItem extends Model
     protected function casts(): array
     {
         return [
-            'qty' => 'integer',
+            'qty' => 'float',
             'unit_price' => 'decimal:2',
             'tracks_stock' => 'boolean',
             'checked_at' => 'datetime',
@@ -56,12 +56,12 @@ class OrderItem extends Model
     /**
      * Alokasi aktif untuk memenuhi pesanan. Barang pengganti retur tidak dihitung.
      */
-    public function allocatedQty(): int
+    public function allocatedQty(): float
     {
-        return (int) $this->allocations()
+        return round((float) $this->allocations()
             ->whereNull('return_id')
             ->whereIn('status', [AllocationStatus::Reserved->value, AllocationStatus::Issued->value])
-            ->sum('qty');
+            ->sum('qty'), 3);
     }
 
     public function isChecked(): bool

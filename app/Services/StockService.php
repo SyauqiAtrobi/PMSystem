@@ -31,11 +31,13 @@ class StockService
         private ActivityLogger $logger,
     ) {}
 
-    public function receive(ExpenseItem $item, int $qty, string $date, User $user, ?StockReturn $replacement = null, ?string $notes = null): GoodsReceipt
+    public function receive(ExpenseItem $item, float|int $qty, string $date, User $user, ?StockReturn $replacement = null, ?string $notes = null): GoodsReceipt
     {
+        $qty = round((float) $qty, 3);
         $orderId = $item->orderItem?->order_id;
+        $projectId = $item->resolvedProjectId();
 
-        return Project::writable($item->expense->project_id, function () use ($orderId, $item, $qty, $date, $user, $replacement, $notes) {
+        return Project::writable($projectId, function () use ($orderId, $projectId, $item, $qty, $date, $user, $replacement, $notes) {
             if ($qty <= 0) {
                 throw ValidationException::withMessages(['qty' => 'Jumlah diterima harus lebih dari 0.']);
             }
@@ -54,7 +56,7 @@ class StockService
             if ($replacement === null) {
                 $remaining = $item->remainingQty();
 
-                if ($qty > $remaining) {
+                if ($qty > $remaining + 0.0001) {
                     throw ValidationException::withMessages([
                         'qty' => "Jumlah diterima melebihi sisa kedatangan ({$remaining}).",
                     ]);
@@ -78,8 +80,8 @@ class StockService
             if ($lot === null) {
                 $lot = StockLot::query()->create([
                     'expense_item_id' => $item->id,
-                    'origin_project_id' => $item->expense->project_id,
-                    'project_id' => $item->expense->project_id,
+                    'origin_project_id' => $projectId,
+                    'project_id' => $projectId,
                     'name' => $item->name,
                     'unit' => $item->unit,
                     'unit_cost' => $item->unit_price,
@@ -101,22 +103,84 @@ class StockService
                 $orderItem = OrderItem::query()->lockForUpdate()->find($item->order_item_id);
 
                 if ($orderItem !== null && ! $orderItem->order->isCancelled() && ! $orderItem->order->isCompleted()) {
-                    $need = $orderItem->qty - $orderItem->allocatedQty();
-                    $auto = min($lot->fresh()->available(), max(0, $need));
+                    $need = round((float) $orderItem->qty - $orderItem->allocatedQty(), 3);
+                    $auto = min($lot->fresh()->available(), max(0.0, $need));
 
-                    if ($auto > 0) {
+                    if ($auto > 0.0001) {
                         $this->allocate($orderItem, $lot->fresh(), $auto, $user);
                     }
                 }
             }
 
-            $this->logger->log('receipt.created', $receipt, ['qty' => $qty, 'lot_id' => $lot->id], $item->expense->project_id);
+            $this->logger->log('receipt.created', $receipt, ['qty' => $qty, 'lot_id' => $lot->id], $projectId);
 
             return $receipt;
         }, 3);
     }
 
-    private function assertReplacementReceivable(ExpenseItem $item, StockReturn $replacement, int $qty): void
+    public function updateReceipt(GoodsReceipt $receipt, float|int $qty, string $date, ?string $notes, User $user): GoodsReceipt
+    {
+        $qty = round((float) $qty, 3);
+        $item = $receipt->expenseItem;
+        $projectId = $item->resolvedProjectId();
+
+        return Project::writable($projectId, function () use ($receipt, $item, $projectId, $qty, $date, $notes, $user) {
+            if ($qty <= 0) {
+                throw ValidationException::withMessages(['qty' => 'Jumlah diterima harus lebih dari 0.']);
+            }
+
+            $receipt = GoodsReceipt::query()->lockForUpdate()->findOrFail($receipt->id);
+
+            if ($receipt->isVoided()) {
+                throw ValidationException::withMessages(['receipt' => 'Penerimaan sudah dibatalkan.']);
+            }
+
+            $item = ExpenseItem::query()->with('expense')->lockForUpdate()->findOrFail($item->id);
+            $delta = round($qty - (float) $receipt->qty, 3);
+
+            if ($delta > 0.0001) {
+                $remaining = $item->remainingQty();
+
+                if ($delta > $remaining + 0.0001) {
+                    throw ValidationException::withMessages([
+                        'qty' => 'Jumlah melebihi sisa kedatangan yang tersedia.',
+                    ]);
+                }
+            }
+
+            $lot = StockLot::query()->lockForUpdate()->find(
+                StockMovement::query()
+                    ->where('reference_type', GoodsReceipt::class)
+                    ->where('reference_id', $receipt->id)
+                    ->value('stock_lot_id')
+            );
+
+            if ($lot !== null && abs($delta) > 0.0001) {
+                if ($delta < 0 && $lot->available() + $delta < -0.0001) {
+                    throw ValidationException::withMessages([
+                        'qty' => 'Sebagian barang sudah dialokasikan atau dipakai sehingga jumlah tidak dapat dikurangi.',
+                    ]);
+                }
+
+                $this->movement($lot, MovementType::Receipt, $delta, $date, $user, [
+                    'project_id' => $lot->project_id,
+                    'reference' => $receipt,
+                    'notes' => 'Perubahan penerimaan #'.$receipt->id,
+                ], adjustOnHand: true);
+            }
+
+            $receipt->qty = $qty;
+            $receipt->received_date = $date;
+            $receipt->notes = $notes;
+            $receipt->save();
+
+            $this->logger->log('receipt.updated', $receipt, ['qty' => $qty], $projectId);
+
+            return $receipt->fresh();
+        }, 3);
+    }
+
+    private function assertReplacementReceivable(ExpenseItem $item, StockReturn $replacement, float|int $qty): void
     {
         if ($replacement->expense_item_id !== $item->id
             || $replacement->type !== ReturnType::Supplier
@@ -126,17 +190,19 @@ class StockService
             throw ValidationException::withMessages(['return_id' => 'Retur ini tidak menunggu barang pengganti.']);
         }
 
-        $remaining = $replacement->qty - $replacement->replacedQty();
+        $remaining = round((float) $replacement->qty - $replacement->replacedQty(), 3);
 
-        if ($qty > $remaining) {
+        if ($qty > $remaining + 0.0001) {
             throw ValidationException::withMessages([
                 'qty' => "Jumlah pengganti melebihi sisa retur ({$remaining}).",
             ]);
         }
     }
 
-    public function allocate(OrderItem $orderItem, StockLot $lot, int $qty, User $user): StockAllocation
+    public function allocate(OrderItem $orderItem, StockLot $lot, float|int $qty, User $user): StockAllocation
     {
+        $qty = round((float) $qty, 3);
+
         return Project::writable($orderItem->order->project_id, function () use ($orderItem, $lot, $qty, $user) {
             if ($qty <= 0) {
                 throw ValidationException::withMessages(['qty' => 'Jumlah alokasi harus lebih dari 0.']);
@@ -156,21 +222,21 @@ class StockService
                 ]);
             }
 
-            if ($lot->available() < $qty) {
+            if ($lot->available() + 0.0001 < $qty) {
                 throw ValidationException::withMessages([
                     'qty' => "Stok tersedia hanya {$lot->available()}.",
                 ]);
             }
 
-            $need = $orderItem->qty - $orderItem->allocatedQty();
+            $need = round((float) $orderItem->qty - $orderItem->allocatedQty(), 3);
 
-            if ($qty > $need) {
+            if ($qty > $need + 0.0001) {
                 throw ValidationException::withMessages([
                     'qty' => "Kebutuhan item tersisa {$need}.",
                 ]);
             }
 
-            $lot->qty_reserved += $qty;
+            $lot->qty_reserved = round((float) $lot->qty_reserved + $qty, 3);
             $lot->save();
 
             $allocation = StockAllocation::query()->create([
@@ -190,7 +256,7 @@ class StockService
     /**
      * Melepas seluruh alokasi, atau sebagian bila `$qty` diisi. Bagian yang tersisa tetap dialokasikan.
      */
-    public function release(StockAllocation $allocation, ?int $qty = null): void
+    public function release(StockAllocation $allocation, float|int|null $qty = null): void
     {
         Project::writable($allocation->orderItem->order->project_id, function () use ($allocation, $qty): void {
             $allocation = StockAllocation::query()->lockForUpdate()->findOrFail($allocation->id);
@@ -206,12 +272,12 @@ class StockService
             }
 
             $lot = StockLot::query()->lockForUpdate()->findOrFail($allocation->stock_lot_id);
-            $released = min($qty ?? $allocation->qty, $allocation->qty);
-            $lot->qty_reserved = max(0, $lot->qty_reserved - $released);
+            $released = min($qty !== null ? round((float) $qty, 3) : (float) $allocation->qty, (float) $allocation->qty);
+            $lot->qty_reserved = max(0.0, round((float) $lot->qty_reserved - $released, 3));
             $lot->save();
 
-            if ($released < $allocation->qty) {
-                $allocation->qty -= $released;
+            if ($released + 0.0001 < (float) $allocation->qty) {
+                $allocation->qty = round((float) $allocation->qty - $released, 3);
             } else {
                 $allocation->status = AllocationStatus::Released;
             }
@@ -256,8 +322,9 @@ class StockService
     /**
      * Mengeluarkan barang pengganti retur pelanggan: stok turun dan HPP bertambah, pendapatan tetap (docs/01 tabel 8.4).
      */
-    public function issueReplacement(StockReturn $return, StockLot $lot, int $qty, User $user): StockAllocation
+    public function issueReplacement(StockReturn $return, StockLot $lot, float|int $qty, User $user): StockAllocation
     {
+        $qty = round((float) $qty, 3);
         $orderId = $return->orderItem()->value('order_id');
 
         return Project::writable($return->project_id, function () use ($return, $lot, $qty, $user, $orderId) {
@@ -366,9 +433,9 @@ class StockService
      *
      * @return int jumlah unit yang dipindahkan
      */
-    public function transferAllToGeneral(Project $project, User $user): int
+    public function transferAllToGeneral(Project $project, User $user): float
     {
-        return Project::writable($project->id, function () use ($project, $user): int {
+        return Project::writable($project->id, function () use ($project, $user): float {
             $lots = StockLot::query()
                 ->where('project_id', $project->id)
                 ->whereColumn('qty_on_hand', '>', 'qty_reserved')
@@ -380,17 +447,19 @@ class StockService
                 throw ValidationException::withMessages(['stock' => 'Tidak ada stok proyek yang tersedia untuk dipindahkan.']);
             }
 
-            return $lots->sum(function (StockLot $lot) use ($user): int {
+            return round((float) $lots->sum(function (StockLot $lot) use ($user): float {
                 $qty = $lot->available();
                 $this->transferToGeneral($lot, $qty, $user, 'Pindahkan semua stok proyek');
 
                 return $qty;
-            });
+            }), 3);
         }, 3);
     }
 
-    public function transferToGeneral(StockLot $lot, int $qty, User $user, ?string $reason = null): StockLot
+    public function transferToGeneral(StockLot $lot, float|int $qty, User $user, ?string $reason = null): StockLot
     {
+        $qty = round((float) $qty, 3);
+
         return Project::writable($lot->project_id, function () use ($lot, $qty, $user, $reason) {
             if ($qty <= 0) {
                 throw ValidationException::withMessages(['qty' => 'Jumlah pindah harus lebih dari 0.']);
@@ -402,7 +471,7 @@ class StockService
                 throw ValidationException::withMessages(['qty' => 'Lot ini sudah berada di stok umum.']);
             }
 
-            if ($qty > $lot->available()) {
+            if ($qty > $lot->available() + 0.0001) {
                 throw ValidationException::withMessages([
                     'qty' => "Jumlah melebihi stok tersedia ({$lot->available()}).",
                 ]);
@@ -414,7 +483,10 @@ class StockService
                 'origin_project_id' => $lot->origin_project_id ?? $lot->project_id,
                 'project_id' => null,
                 'name' => $lot->name,
+                'sku' => $lot->sku,
+                'category' => $lot->category,
                 'unit' => $lot->unit,
+                'notes' => $lot->notes,
                 'unit_cost' => $lot->unit_cost,
                 'qty_on_hand' => 0,
                 'qty_reserved' => 0,
@@ -440,9 +512,20 @@ class StockService
         }, 3);
     }
 
-    public function manualIn(?int $projectId, string $name, string $unit, int $qty, float $unitCost, User $user, ?string $reason = null): StockLot
-    {
-        return Project::writable($projectId, function () use ($projectId, $name, $unit, $qty, $unitCost, $user, $reason) {
+    public function manualIn(
+        ?int $projectId,
+        string $name,
+        string $unit,
+        float|int $qty,
+        float $unitCost,
+        User $user,
+        ?string $reason = null,
+        ?string $sku = null,
+        ?string $category = null,
+    ): StockLot {
+        $qty = round((float) $qty, 3);
+
+        return Project::writable($projectId, function () use ($projectId, $name, $unit, $qty, $unitCost, $user, $reason, $sku, $category) {
             if ($qty <= 0) {
                 throw ValidationException::withMessages(['qty' => 'Jumlah harus lebih dari 0.']);
             }
@@ -452,7 +535,10 @@ class StockService
                 'origin_project_id' => null,
                 'project_id' => $projectId,
                 'name' => $name,
+                'sku' => $sku !== null && trim($sku) !== '' ? trim($sku) : null,
+                'category' => $category !== null && trim($category) !== '' ? trim($category) : null,
                 'unit' => $unit === '' ? 'pcs' : $unit,
+                'notes' => $reason !== null && trim($reason) !== '' ? trim($reason) : null,
                 'unit_cost' => $unitCost,
                 'qty_on_hand' => 0,
                 'qty_reserved' => 0,
@@ -461,7 +547,7 @@ class StockService
 
             $this->movement($lot, MovementType::ManualIn, $qty, now()->toDateString(), $user, [
                 'project_id' => $projectId,
-                'notes' => $reason ?? 'Tambah stok manual',
+                'notes' => ($reason !== null && trim($reason) !== '') ? trim($reason) : 'Tambah stok manual',
                 'adjustOnHand' => true,
             ]);
 
@@ -471,10 +557,12 @@ class StockService
         }, 3);
     }
 
-    public function adjust(StockLot $lot, int $delta, string $reason, User $user): ?LossRecord
+    public function adjust(StockLot $lot, float|int $delta, string $reason, User $user): ?LossRecord
     {
+        $delta = round((float) $delta, 3);
+
         return Project::writable($lot->project_id, function () use ($lot, $delta, $reason, $user) {
-            if ($delta === 0) {
+            if (abs($delta) < 0.0001) {
                 throw ValidationException::withMessages(['delta' => 'Jumlah penyesuaian tidak boleh 0.']);
             }
 
@@ -484,7 +572,7 @@ class StockService
 
             $lot = StockLot::query()->lockForUpdate()->findOrFail($lot->id);
 
-            if ($delta < 0 && ($lot->qty_on_hand + $delta) < $lot->qty_reserved) {
+            if ($delta < 0 && ((float) $lot->qty_on_hand + $delta) + 0.0001 < (float) $lot->qty_reserved) {
                 throw ValidationException::withMessages([
                     'delta' => 'Penyesuaian akan membuat stok fisik di bawah jumlah dialokasikan.',
                 ]);
@@ -652,7 +740,7 @@ class StockService
 
     public function reverseReceipt(GoodsReceipt $receipt, User $user, string $reason): void
     {
-        Project::writable($receipt->expenseItem->expense->project_id, function () use ($receipt, $user, $reason): void {
+        Project::writable($receipt->expenseItem->resolvedProjectId(), function () use ($receipt, $user, $reason): void {
             $receipt = GoodsReceipt::query()->lockForUpdate()->findOrFail($receipt->id);
 
             if ($receipt->isVoided()) {
@@ -670,7 +758,7 @@ class StockService
                 return;
             }
 
-            if ($lot->available() < $receipt->qty) {
+            if ($lot->available() + 0.0001 < (float) $receipt->qty) {
                 throw ValidationException::withMessages([
                     'qty' => 'Sebagian barang sudah terpakai atau dialokasikan. Batalkan alokasi/pemakaian terlebih dahulu.',
                 ]);
@@ -701,8 +789,9 @@ class StockService
      *
      * @param  array<string, mixed>  $options
      */
-    private function movement(StockLot $lot, MovementType $type, int $qty, string $date, User $user, array $options = [], bool $adjustOnHand = false): StockMovement
+    private function movement(StockLot $lot, MovementType $type, float|int $qty, string $date, User $user, array $options = [], bool $adjustOnHand = false): StockMovement
     {
+        $qty = round((float) $qty, 3);
         $reference = $options['reference'] ?? null;
         $adjustOnHand = $options['adjustOnHand'] ?? $adjustOnHand;
 
@@ -713,13 +802,13 @@ class StockService
         unset($options['reference']);
 
         if ($adjustOnHand) {
-            $newOnHand = $lot->qty_on_hand + $qty;
+            $newOnHand = round((float) $lot->qty_on_hand + $qty, 3);
 
-            if ($newOnHand < 0) {
+            if ($newOnHand < -0.0001) {
                 throw ValidationException::withMessages(['qty' => 'Stok fisik tidak mencukupi.']);
             }
 
-            $lot->qty_on_hand = $newOnHand;
+            $lot->qty_on_hand = max(0.0, $newOnHand);
             $lot->save();
         }
 
@@ -748,29 +837,29 @@ class StockService
 
         StockLot::query()->withSum('movements as movements_total', 'qty')->chunkById(200, function ($lots) use (&$issues) {
             foreach ($lots as $lot) {
-                $expectedOnHand = (int) ($lot->movements_total ?? 0);
+                $expectedOnHand = round((float) ($lot->movements_total ?? 0), 3);
 
-                if ($expectedOnHand !== (int) $lot->qty_on_hand) {
+                if (abs($expectedOnHand - round((float) $lot->qty_on_hand, 3)) > 0.0001) {
                     $issues[] = [
                         'lot_id' => $lot->id,
                         'name' => $lot->name,
                         'problem' => 'qty_on_hand',
                         'expected' => $expectedOnHand,
-                        'actual' => (int) $lot->qty_on_hand,
+                        'actual' => round((float) $lot->qty_on_hand, 3),
                     ];
                 }
 
-                $expectedReserved = (int) $lot->allocations()
+                $expectedReserved = round((float) $lot->allocations()
                     ->where('status', AllocationStatus::Reserved->value)
-                    ->sum('qty');
+                    ->sum('qty'), 3);
 
-                if ($expectedReserved !== (int) $lot->qty_reserved) {
+                if (abs($expectedReserved - round((float) $lot->qty_reserved, 3)) > 0.0001) {
                     $issues[] = [
                         'lot_id' => $lot->id,
                         'name' => $lot->name,
                         'problem' => 'qty_reserved',
                         'expected' => $expectedReserved,
-                        'actual' => (int) $lot->qty_reserved,
+                        'actual' => round((float) $lot->qty_reserved, 3),
                     ];
                 }
             }

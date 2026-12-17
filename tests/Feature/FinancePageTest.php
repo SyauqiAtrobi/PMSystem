@@ -53,7 +53,7 @@ class FinancePageTest extends ScenarioTestCase
             ->assertSee('id="finance-form"', false)->assertSee('id="category-form"', false)
             ->assertSee(route('expenses.create'), false)->assertDontSee('onclick=', false);
 
-        $this->actingAs($this->userWithRole(RoleName::Admin, grant: [Permission::FinanceView], revoke: [Permission::FinanceManage]));
+        $this->actingAs($this->userWithRole(RoleName::Admin, grant: [Permission::FinanceView, Permission::AmountsView], revoke: [Permission::FinanceManage]));
         $this->get(route('financial-reports.index'))->assertOk()
             ->assertDontSee('finance-form', false)->assertDontSee('category-form', false);
         $this->record()->assertForbidden();

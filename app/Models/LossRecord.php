@@ -22,7 +22,7 @@ class LossRecord extends Model
         return [
             'type' => LossType::class,
             'status' => LossStatus::class,
-            'qty' => 'integer',
+            'qty' => 'float',
             'amount' => 'decimal:2',
             'incident_date' => 'date',
             'verified_at' => 'datetime',

@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Enums\AttachmentCategory;
+use App\Enums\ExpenseCategory;
 use App\Enums\Permission;
+use App\Enums\RoleName;
 use App\Http\Controllers\Concerns\HidesAmounts;
 use App\Http\Controllers\Concerns\PaginatesLists;
 use App\Http\Requests\AttachmentRequest;
@@ -42,6 +44,7 @@ class ExpenseController extends Controller
                 ->whereNull('archived_at')
                 ->orderBy('name')
                 ->get(['id', 'name', 'code']),
+            'categories' => ExpenseCategory::cases(),
             'canSeeAmounts' => $this->canSeeAmounts($request),
         ]);
     }
@@ -55,6 +58,7 @@ class ExpenseController extends Controller
             'expense' => null,
             'projects' => Project::query()->visibleTo($request->user())->whereNull('archived_at')->orderBy('name')->get()
                 ->reject(fn (Project $project) => $project->isLocked()),
+            'categories' => ExpenseCategory::cases(),
             'selectedProject' => $request->integer('project_id') ?: null,
             'canSeeAmounts' => true,
             'canEdit' => true,
@@ -66,21 +70,46 @@ class ExpenseController extends Controller
         Gate::authorize(Permission::ExpensesManage->value);
 
         $perPage = $this->perPage();
-
+        $user = $request->user();
         $canSeeAmounts = $this->canSeeAmounts($request);
 
-        $query = Expense::query()
-            ->whereHas('project', fn ($project) => $project->visibleTo($request->user()));
+        $query = Expense::query();
+
+        if ($user->hasRole(RoleName::Staff)) {
+            $query->where(function (Builder $builder) use ($user) {
+                $builder->whereHas('project', fn ($project) => $project->visibleTo($user))
+                    ->orWhereHas('items.project', fn ($project) => $project->visibleTo($user));
+            });
+        }
 
         if ($search = trim((string) $request->query('search'))) {
-            $query->where(function ($builder) use ($search) {
+            $numeric = preg_replace('/[^\d]/', '', $search);
+
+            $query->where(function (Builder $builder) use ($search, $numeric, $canSeeAmounts) {
                 $builder->where('code', 'like', "%{$search}%")
-                    ->orWhere('description', 'like', "%{$search}%");
+                    ->orWhere('description', 'like', "%{$search}%")
+                    ->orWhereHas('items', fn ($items) => $items->where('name', 'like', "%{$search}%"));
+
+                if ($canSeeAmounts && $numeric !== '' && strlen($numeric) >= 2) {
+                    $builder->orWhereRaw('CAST(amount AS CHAR) LIKE ?', ["%{$numeric}%"])
+                        ->orWhereRaw('CAST(FLOOR(amount) AS CHAR) LIKE ?', ["%{$numeric}%"]);
+                }
             });
         }
 
         if ($projectId = $request->query('project_id')) {
-            $query->where('project_id', $projectId);
+            if ($projectId === 'general') {
+                $query->whereNull('project_id');
+            } else {
+                $query->where(function (Builder $builder) use ($projectId) {
+                    $builder->where('project_id', $projectId)
+                        ->orWhereHas('items', fn ($items) => $items->where('project_id', $projectId));
+                });
+            }
+        }
+
+        if ($category = $request->query('category')) {
+            $query->where('category', $category);
         }
 
         if ($from = $request->query('from')) {
@@ -99,7 +128,7 @@ class ExpenseController extends Controller
 
         $summary = $canSeeAmounts ? ['summary' => $this->summary($query)] : [];
 
-        $query->with(['project:id,code,name,status'])
+        $query->with(['project:id,code,name,status', 'items:id,expense_id,project_id,name,qty,unit', 'items.project:id,code,name'])
             ->withSum('items as items_total', DB::raw('qty * unit_price'))
             ->withCount('items');
 
@@ -109,27 +138,55 @@ class ExpenseController extends Controller
             'expense_date',
         )->paginate($perPage);
 
-        $user = $request->user();
-
         return $this->listResponse($paginator, function (Expense $expense) use ($canSeeAmounts, $user) {
             $itemsTotal = (float) ($expense->items_total ?? 0);
+            $category = $expense->category ?? ExpenseCategory::Proyek;
+
+            $projectNames = collect();
+            if ($expense->project !== null) {
+                $projectNames->push($expense->project->name);
+            }
+            foreach ($expense->items as $item) {
+                if ($item->project !== null) {
+                    $projectNames->push($item->project->name);
+                }
+            }
+            $uniqueProjects = $projectNames->unique()->values();
+            $projectLabel = $uniqueProjects->isNotEmpty()
+                ? $uniqueProjects->implode(', ')
+                : $category->label();
+
+            $itemNames = $expense->items->pluck('name')->filter()->values();
+            $itemsSummary = $itemNames->isEmpty()
+                ? null
+                : ($itemNames->count() <= 2
+                    ? $itemNames->implode(', ')
+                    : $itemNames->take(2)->implode(', ').' +'.($itemNames->count() - 2).' lainnya');
 
             return $this->hideAmounts($canSeeAmounts, [
                 'id' => $expense->id,
                 'url' => route('expenses.show', $expense),
-                'can_edit' => $canSeeAmounts && ! $expense->isVoided() && ! $expense->project->isLocked() && $user->can('update', $expense),
+                'can_edit' => $canSeeAmounts && ! $expense->isVoided() && ! $expense->isProjectLocked() && $user->can('update', $expense),
                 'code' => $expense->code,
-                'project' => $expense->project?->name,
+                'category' => $category->value,
+                'category_label' => $category->label(),
+                'category_badge' => $category->badge(),
+                'project' => $projectLabel,
                 'project_id' => $expense->project_id,
                 'expense_date' => $expense->expense_date?->toDateString(),
                 'amount' => (float) $expense->amount,
+                'shipping_cost' => (float) ($expense->shipping_cost ?? 0),
+                'discount_amount' => (float) ($expense->discount_amount ?? 0),
+                'dp_percentage' => $expense->dp_percentage !== null ? (float) $expense->dp_percentage : null,
+                'dp_amount' => $expense->dp_amount !== null ? (float) $expense->dp_amount : null,
                 'items_total' => round($itemsTotal, 2),
                 'direct_cost' => round((float) $expense->amount - $itemsTotal, 2),
                 'items_count' => (int) $expense->items_count,
+                'items_summary' => $itemsSummary,
                 'description' => $expense->description,
                 'voided' => $expense->isVoided(),
                 'void_reason' => $expense->void_reason,
-            ], ['amount', 'items_total', 'direct_cost']);
+            ], ['amount', 'shipping_cost', 'discount_amount', 'dp_percentage', 'dp_amount', 'items_total', 'direct_cost']);
         }, $summary);
     }
 
@@ -158,11 +215,14 @@ class ExpenseController extends Controller
     {
         Gate::authorize('view', $expense);
 
-        $expense->load(['project', 'items.orderItem.order:id,code', 'items.lot']);
-        $canManage = $request->user()->can('update', $expense) && ! $expense->project->isLocked();
+        $expense->load(['project', 'items.project:id,code,name', 'items.orderItem.order:id,code', 'items.lot']);
+        $canManage = $request->user()->can('update', $expense) && ! $expense->isProjectLocked();
 
         return view('expenses.show', [
             'expense' => $expense,
+            'projects' => Project::query()->visibleTo($request->user())->whereNull('archived_at')->orderBy('name')->get()
+                ->reject(fn (Project $project) => $project->isLocked()),
+            'categories' => ExpenseCategory::cases(),
             'attachments' => Attachment::query()
                 ->where('attachable_type', Expense::class)
                 ->where('attachable_id', $expense->id)
@@ -178,7 +238,7 @@ class ExpenseController extends Controller
     public function store(ExpenseRequest $request): JsonResponse
     {
         $data = $request->validated();
-        $project = Project::query()->findOrFail($data['project_id']);
+        $project = ! empty($data['project_id']) ? Project::query()->findOrFail($data['project_id']) : null;
 
         $expense = $this->purchases->create($project, $data, $request->user());
 
@@ -211,15 +271,17 @@ class ExpenseController extends Controller
     public function attach(AttachmentRequest $request, Expense $expense): JsonResponse
     {
         $data = $request->validated();
+        $files = $request->hasFile('files')
+            ? $request->file('files')
+            : [$data['file']];
 
-        $attachment = $this->attachments->store(
-            $expense,
-            $data['file'],
-            AttachmentCategory::Nota,
-            $request->user(),
-        );
+        $ids = [];
+        foreach ($files as $file) {
+            $attachment = $this->attachments->store($expense, $file, AttachmentCategory::Nota, $request->user());
+            $ids[] = $attachment->id;
+        }
 
-        return ApiResponse::success('Nota diunggah.', ['id' => $attachment->id], 201);
+        return ApiResponse::success('Nota diunggah.', ['id' => $ids[0] ?? null, 'ids' => $ids], 201);
     }
 
     public function suggestion(OrderItem $item): JsonResponse
@@ -243,7 +305,7 @@ class ExpenseController extends Controller
                 'id' => $item->id,
                 'name' => $item->name,
                 'unit' => $item->unit,
-                'qty' => $item->qty,
+                'qty' => (float) $item->qty,
                 'order' => $item->order?->code,
             ])
             ->all();

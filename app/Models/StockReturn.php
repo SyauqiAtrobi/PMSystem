@@ -31,7 +31,7 @@ class StockReturn extends Model
             'condition' => ReturnCondition::class,
             'status' => ReturnStatus::class,
             'is_undelivered' => 'boolean',
-            'qty' => 'integer',
+            'qty' => 'float',
             'unit_cost' => 'decimal:2',
             'credit_amount' => 'decimal:2',
             'return_date' => 'date',
@@ -122,15 +122,15 @@ class StockReturn extends Model
     /**
      * Barang pengganti: yang diterima dari supplier, atau yang dikeluarkan untuk pelanggan.
      */
-    public function replacedQty(): int
+    public function replacedQty(): float
     {
         if ($this->type === ReturnType::Customer) {
-            return (int) $this->replacementAllocations()
+            return round((float) $this->replacementAllocations()
                 ->where('status', AllocationStatus::Issued->value)
-                ->sum('qty');
+                ->sum('qty'), 3);
         }
 
-        return (int) $this->replacementReceipts()->whereNull('voided_at')->sum('qty');
+        return round((float) $this->replacementReceipts()->whereNull('voided_at')->sum('qty'), 3);
     }
 
     /**

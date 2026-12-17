@@ -132,7 +132,7 @@ class ConcurrencyAcceptanceTest extends TestCase
         DB::commit();
 
         $this->assertSame([201, 422], $this->statuses());
-        $this->assertSame([5, 4], [$lot->fresh()->qty_on_hand, $lot->fresh()->qty_reserved]);
+        $this->assertEquals([5.0, 4.0], [$lot->fresh()->qty_on_hand, $lot->fresh()->qty_reserved]);
         $this->assertDatabaseCount('stock_allocations', 1);
         $this->artisan('stock:reconcile')->assertSuccessful();
     }
@@ -204,7 +204,7 @@ class ConcurrencyAcceptanceTest extends TestCase
         DB::commit();
 
         $this->assertSame([201, 422], $this->statuses());
-        $this->assertSame(4, $item->fresh()->receivedQty());
+        $this->assertEquals(4.0, $item->fresh()->receivedQty());
         $this->artisan('stock:reconcile', ['--identity' => true])->assertSuccessful();
     }
 

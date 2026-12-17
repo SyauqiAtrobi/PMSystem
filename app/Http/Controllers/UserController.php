@@ -53,7 +53,9 @@ class UserController extends Controller
             $query->where(function ($builder) use ($search) {
                 $builder->where('name', 'like', "%{$search}%")
                     ->orWhere('username', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%");
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%")
+                    ->orWhere('telegram_username', 'like', "%{$search}%");
             });
         }
 
@@ -86,6 +88,7 @@ class UserController extends Controller
             'username' => $user->username,
             'email' => $user->email,
             'phone' => $user->phone,
+            'telegram_username' => $user->telegram_username,
             'role_id' => $user->role_id,
             'role_label' => $user->roleLabel(),
             'is_active' => $user->is_active,

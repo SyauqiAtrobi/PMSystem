@@ -87,11 +87,30 @@ enum Permission: string
     public static function defaultsFor(RoleName $role): array
     {
         return match ($role) {
-            RoleName::SuperAdmin => self::cases(),
+            RoleName::SuperAdmin, RoleName::Owner => self::cases(),
+            RoleName::Finance => [
+                self::ProjectsView,
+                self::OrdersView,
+                self::AmountsView, self::ExpensesManage, self::ReceiptsRecord,
+                self::ReturnsManage, self::RefundsManage,
+                self::StockView,
+                self::LossesManage,
+                self::ReportsProfit, self::FinanceView, self::FinanceManage,
+                self::TasksUpdateOwn,
+            ],
+            RoleName::Purchase => [
+                self::ProjectsView,
+                self::OrdersView,
+                self::AmountsView, self::ExpensesManage, self::ReceiptsRecord,
+                self::ReturnsManage,
+                self::StockView, self::StockManage,
+                self::DamagesReport,
+                self::TasksUpdateOwn,
+            ],
             RoleName::Admin => [
                 self::ProjectsView, self::ProjectsManage,
                 self::OrdersView, self::OrdersManage, self::OrdersProgress, self::OrdersComplete, self::OrdersReopen,
-                self::ComplaintsManage, self::AmountsView, self::ExpensesManage, self::ReceiptsRecord,
+                self::ComplaintsManage, self::ExpensesManage, self::ReceiptsRecord,
                 self::ReturnsManage, self::RefundsManage, self::StockView, self::StockManage,
                 self::DamagesReport, self::LossesManage, self::TasksManage, self::TasksUpdateOwn,
             ],

@@ -12,10 +12,16 @@
         <x-stat-card label="Total barang" value="—" icon="fa-boxes-stacked" tone="brand" data-shipment-total />
     </div>
 
-    <x-data-table id="shipments-table" :url="route('shipments.data')" search-placeholder="Cari barang atau nota"
+    <x-data-table id="shipments-table" :url="route('shipments.data')" search-placeholder="Cari barang"
+        :selectable="true"
         :columns="[
-            ['label' => 'Barang', 'key' => 'name'], 'Nota', 'Proyek', 'Penerimaan', 'Status', 'Aksi',
+            ['label' => 'Barang', 'key' => 'name'], 'Proyek', 'Penerimaan', 'Status', 'Aksi',
         ]" empty="Belum ada barang yang dibeli dengan rincian.">
+        <x-slot:bulk>
+            <button type="button" class="btn btn-primary btn-sm" data-shipment-bulk-receive>
+                <i class="fa-solid fa-check-double" aria-hidden="true"></i> Terima semua sisa terpilih
+            </button>
+        </x-slot:bulk>
         <x-slot:filters>
             <select data-filter="project_id" class="input filter" aria-label="Filter proyek">
                 <option value="">Semua proyek</option>
@@ -30,5 +36,5 @@
         </x-slot:filters>
     </x-data-table>
 
-    <x-receipt-modal />
+    <x-receipt-modal :can-return="$canReturn ?? false" />
 @endsection

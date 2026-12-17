@@ -26,7 +26,7 @@ class ExpenseStockAcceptanceTest extends ScenarioTestCase
         $this->makeExpense(105, 60000, amount: 6350000);
 
         $this->getJson(route('expenses.data'))->assertJsonPath('data.items.0.direct_cost', 50000);
-        $this->assertMetrics(['direct_cost' => 50000]);
+        $this->assertMetrics(['direct_cost' => 6350000, 'purchase_cost' => 6350000]);
     }
 
     public function test_ac_expense_003_items_above_amount_are_rejected(): void
@@ -44,7 +44,7 @@ class ExpenseStockAcceptanceTest extends ScenarioTestCase
         $item = $this->makeOrder()->items->first();
 
         $this->getJson(route('order-items.suggestion', $item))->assertOk()->assertJsonPath('data.suggested', 105);
-        $this->assertSame(120, $this->makeExpense(120, 1000, $item)->items->first()->qty);
+        $this->assertEquals(120.0, $this->makeExpense(120, 1000, $item)->items->first()->qty);
     }
 
     public function test_ac_expense_005_expense_with_active_receipt_cannot_be_voided(): void
@@ -80,7 +80,7 @@ class ExpenseStockAcceptanceTest extends ScenarioTestCase
         }
 
         $this->assertLot($item->fresh()->lot, 105, 0);
-        $this->assertSame([60, 45], StockMovement::query()->where('type', 'receipt')->orderBy('id')->pluck('qty')->all());
+        $this->assertEquals([60.0, 45.0], StockMovement::query()->where('type', 'receipt')->orderBy('id')->pluck('qty')->all());
     }
 
     public function test_ac_receipt_002_receipt_above_remaining_is_rejected(): void
@@ -110,10 +110,10 @@ class ExpenseStockAcceptanceTest extends ScenarioTestCase
 
         $this->assertLot($item->fresh()->lot, 0, 0);
         $reversal = StockMovement::query()->where('type', 'reversal')->sole();
-        $this->assertSame(-10, $reversal->qty);
+        $this->assertEquals(-10.0, $reversal->qty);
         $this->assertNotNull($reversal->reversal_of_id);
         $this->send('PATCH', route('goods-receipts.void', $receipt), ['reason' => 'Ulang'])->assertStatus(422);
-        $this->assertSame(10, $item->fresh()->remainingQty());
+        $this->assertEquals(10.0, $item->fresh()->remainingQty());
     }
 
     public function test_ac_stock_001_general_stock_is_allocated_to_new_project(): void
@@ -177,7 +177,7 @@ class ExpenseStockAcceptanceTest extends ScenarioTestCase
 
         $this->send('POST', route('inventory.adjust'), ['stock_lot_id' => $lot->id, 'delta' => -1, 'reason' => 'Hilang'])->assertOk();
         $this->assertLot($lot, 4, 0);
-        $this->assertSame(-1, StockMovement::query()->where('type', 'adjustment')->sole()->qty);
+        $this->assertEquals(-1.0, StockMovement::query()->where('type', 'adjustment')->sole()->qty);
         $loss = LossRecord::query()->sole();
         $this->assertSame('penyesuaian', $loss->type->value);
         $this->assertEquals(60000, $loss->amount);
@@ -198,6 +198,6 @@ class ExpenseStockAcceptanceTest extends ScenarioTestCase
         $this->assertNull($lot->project_id);
         $this->assertLot($lot, 10, 0);
         $movement = StockMovement::query()->sole();
-        $this->assertSame(['manual_in', 10], [$movement->type->value, $movement->qty]);
+        $this->assertEquals(['manual_in', 10.0], [$movement->type->value, $movement->qty]);
     }
 }
